@@ -20,9 +20,9 @@ import java.util.Map;
  */
 public class Main {
 
-    // Base design dimensions (scales proportionally to 720x1280 or any portrait screen)
-    private static final double BASE_W = 480.0;
-    private static final double BASE_H = 800.0;
+    // Reference design dimensions used to compute proportional uiScale for any screen resolution
+    private static final double REF_DESIGN_W = 480.0;
+    private static final double REF_DESIGN_H = 800.0;
 
     // Health-app color palette
     private static final Color BG_CANVAS = new Color(244, 247, 251);
@@ -98,10 +98,12 @@ public class Main {
         return PACK_BATTERIES * LIFEPO4[LIFEPO4.length - 1][1];
     }
 
-    // Display scaling state
-    private double uiScale = 1.5; // defaults to 720x1280 portrait scale (720/480 = 1.5)
-    private int screenWidth = 720;
-    private int screenHeight = 1280;
+    // Display scaling state (initialized dynamically from the primary screen device)
+    private double uiScale = 1.0;
+    private int screenWidth;
+    private int screenHeight;
+    private Rectangle primaryBounds;
+    private boolean borderlessFullscreen = true;
 
     // Frame & navigation state
     private JFrame frame;
@@ -159,12 +161,34 @@ public class Main {
     private javax.swing.Timer hintTimer;
     private static final int DEMO_WAIT_MS = 5000;
 
+    private static void log(String message) {
+        System.out.println("[WheelchairUI] " + message);
+    }
+
     public static void main(String[] args) {
-        try {
-            UIManager.setLookAndFeel(UIManager.getCrossPlatformLookAndFeelClassName());
-        } catch (Exception ignored) {
-        }
-        SwingUtilities.invokeLater(() -> new Main().createGUI());
+        log("Starting application...");
+        log("Java=" + System.getProperty("java.version")
+                + ", OS=" + System.getProperty("os.name") + " (" + System.getProperty("os.arch") + ")"
+                + ", headless=" + GraphicsEnvironment.isHeadless()
+                + ", DISPLAY=" + System.getenv("DISPLAY")
+                + ", WAYLAND_DISPLAY=" + System.getenv("WAYLAND_DISPLAY"));
+
+        SwingUtilities.invokeLater(() -> {
+            log("Initializing Swing on EDT (isEventDispatchThread=" + SwingUtilities.isEventDispatchThread() + ")");
+            try {
+                UIManager.setLookAndFeel(UIManager.getCrossPlatformLookAndFeelClassName());
+                log("LookAndFeel initialized: " + UIManager.getLookAndFeel().getClass().getSimpleName());
+            } catch (Exception e) {
+                log("Warning: could not set cross-platform LookAndFeel: " + e.getMessage());
+            }
+
+            try {
+                new Main().createGUI();
+            } catch (Throwable t) {
+                System.err.println("[WheelchairUI] Fatal error during window initialization:");
+                t.printStackTrace();
+            }
+        });
     }
 
     // Proportional scaling helpers
@@ -187,35 +211,54 @@ public class Main {
     private static GraphicsDevice resolvePrimaryDevice() {
         GraphicsEnvironment ge = GraphicsEnvironment.getLocalGraphicsEnvironment();
         GraphicsDevice primary = ge.getDefaultScreenDevice();
+        GraphicsDevice[] all = ge.getScreenDevices();
+        log("Detected " + all.length + " display device(s):");
+        for (int i = 0; i < all.length; i++) {
+            GraphicsDevice dev = all[i];
+            Rectangle b = dev.getDefaultConfiguration().getBounds();
+            DisplayMode dm = dev.getDisplayMode();
+            log(String.format(Locale.US,
+                    "  [%d] id=%s, bounds=(%d, %d, %dx%d), mode=%dx%d@%dHz%s",
+                    i, dev.getIDstring(), b.x, b.y, b.width, b.height,
+                    dm.getWidth(), dm.getHeight(), dm.getRefreshRate(),
+                    dev == primary ? " [PRIMARY]" : ""));
+        }
         if (primary != null) {
             return primary;
         }
-        GraphicsDevice[] all = ge.getScreenDevices();
         return all.length > 0 ? all[0] : null;
     }
 
     private void createGUI() {
+        log("Loading assets...");
         userAvatar = loadDefaultAvatar();
+        log("Default avatar loaded: " + (userAvatar != null));
 
         GraphicsDevice primaryDevice = resolvePrimaryDevice();
         GraphicsConfiguration primaryConfig = primaryDevice != null
                 ? primaryDevice.getDefaultConfiguration()
                 : null;
-        Rectangle screenBounds = primaryConfig != null
-                ? primaryConfig.getBounds()
-                : new Rectangle(0, 0, 720, 1280);
+        if (primaryConfig != null) {
+            primaryBounds = primaryConfig.getBounds();
+        } else {
+            Dimension toolkitSize = Toolkit.getDefaultToolkit().getScreenSize();
+            primaryBounds = new Rectangle(0, 0, Math.max(1, toolkitSize.width), Math.max(1, toolkitSize.height));
+            log("Warning: no GraphicsConfiguration found, using Toolkit screen size=" + primaryBounds);
+        }
 
-        screenWidth = Math.max(320, screenBounds.width);
-        screenHeight = Math.max(480, screenBounds.height);
-        uiScale = Math.max(0.75, Math.min(screenWidth / BASE_W, screenHeight / BASE_H));
+        screenWidth = Math.max(1, primaryBounds.width);
+        screenHeight = Math.max(1, primaryBounds.height);
+        uiScale = Math.max(0.5, Math.min(screenWidth / REF_DESIGN_W, screenHeight / REF_DESIGN_H));
+
+        log(String.format(Locale.US,
+                "Primary display=%s, bounds=(%d, %d, %dx%d), uiScale=%.3f",
+                primaryDevice != null ? primaryDevice.getIDstring() : "default",
+                primaryBounds.x, primaryBounds.y, screenWidth, screenHeight, uiScale));
 
         frame = primaryConfig != null
                 ? new JFrame("Wheelchair", primaryConfig)
                 : new JFrame("Wheelchair");
-        frame.setUndecorated(true);
-        frame.setResizable(false);
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        frame.setBounds(screenBounds);
 
         BufferedImage appIcon = loadImage(
                 "assets/wheelchair-icon.png",
@@ -225,7 +268,9 @@ public class Main {
         if (appIcon != null) {
             frame.setIconImage(appIcon);
         }
+        log("App icon loaded: " + (appIcon != null));
 
+        log("Constructing UI pages (Home, Travel, Battery, Settings)...");
         JPanel root = new JPanel(new BorderLayout());
         root.setBackground(BG_CANVAS);
 
@@ -243,22 +288,67 @@ public class Main {
         root.add(createBottomNav(), BorderLayout.SOUTH);
 
         frame.setContentPane(root);
-        frame.setVisible(true);
 
-        // Engage fullscreen kiosk mode on the primary touchscreen with borderless fallback
-        if (primaryDevice != null && primaryDevice.isFullScreenSupported()) {
-            try {
-                primaryDevice.setFullScreenWindow(frame);
-            } catch (Exception ignored) {
+        // Allow Escape key to toggle out of (or back into) borderless fullscreen during development
+        JRootPane rootPane = frame.getRootPane();
+        rootPane.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
+                .put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "toggleFullscreen");
+        rootPane.getActionMap().put("toggleFullscreen", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                toggleFullscreenMode();
             }
-        }
-        frame.setBounds(screenBounds);
-        frame.setExtendedState(JFrame.MAXIMIZED_BOTH);
-        frame.validate();
+        });
+
+        frame.addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowOpened(WindowEvent e) {
+                log("Window opened on display: actualBounds=" + frame.getBounds()
+                        + ", undecorated=" + frame.isUndecorated()
+                        + ", isVisible=" + frame.isVisible());
+            }
+        });
 
         showPage(PAGE_HOME);
         refreshTravelUI();
         refreshHomeUI();
+
+        applyWindowMode(true);
+    }
+
+    private void applyWindowMode(boolean fullscreen) {
+        borderlessFullscreen = fullscreen;
+        if (frame.isDisplayable()) {
+            log("Disposing frame to toggle undecorated=" + fullscreen);
+            frame.dispose();
+        }
+
+        frame.setUndecorated(fullscreen);
+        if (fullscreen) {
+            frame.setBounds(primaryBounds);
+            log("Applying borderless fullscreen window: bounds=" + primaryBounds);
+        } else {
+            int winW = Math.max(1, (int) Math.round(primaryBounds.width * 0.90));
+            int winH = Math.max(1, (int) Math.round(primaryBounds.height * 0.90));
+            int winX = primaryBounds.x + (primaryBounds.width - winW) / 2;
+            int winY = primaryBounds.y + (primaryBounds.height - winH) / 2;
+            Rectangle windowedBounds = new Rectangle(winX, winY, winW, winH);
+            frame.setBounds(windowedBounds);
+            log("Applying windowed development mode: bounds=" + windowedBounds);
+        }
+
+        frame.validate();
+        frame.setVisible(true);
+        frame.toFront();
+        frame.requestFocusInWindow();
+        log("Frame visibility updated: isVisible=" + frame.isVisible()
+                + ", isDisplayable=" + frame.isDisplayable()
+                + ", bounds=" + frame.getBounds());
+    }
+
+    private void toggleFullscreenMode() {
+        log("Escape key pressed: switching fullscreen " + borderlessFullscreen + " -> " + !borderlessFullscreen);
+        applyWindowMode(!borderlessFullscreen);
     }
 
     private static Graphics2D smooth(Graphics g0) {

@@ -1,0 +1,1321 @@
+import javax.imageio.ImageIO;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+import javax.swing.filechooser.FileNameExtensionFilter;
+import java.awt.*;
+import java.awt.event.*;
+import java.awt.geom.*;
+import java.awt.image.BufferedImage;
+import java.io.File;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Self-Guiding Wheelchair UI — Java Swing (Vertical 480x800 Pi Display)
+ * Zero external JAR dependencies: compiles and runs with standard JDK 17+.
+ */
+public class Main {
+
+    // Health-app color palette
+    private static final Color BG_CANVAS = new Color(244, 247, 251);
+    private static final Color SURFACE = Color.WHITE;
+    private static final Color SURFACE_SUBTLE = new Color(237, 242, 250);
+    private static final Color BORDER = new Color(225, 232, 242);
+    private static final Color BORDER_STRONG = new Color(200, 212, 230);
+
+    private static final Color TEXT_PRIMARY = new Color(20, 28, 46);
+    private static final Color TEXT_SECONDARY = new Color(78, 93, 120);
+    private static final Color TEXT_MUTED = new Color(118, 132, 158);
+
+    private static final Color BRAND_BLUE = new Color(75, 107, 255);
+    private static final Color BRAND_BLUE_SOFT = new Color(237, 241, 255);
+    private static final Color BRAND_NAVY = new Color(23, 37, 84);
+
+    private static final Color HEALTH_GREEN = new Color(16, 185, 129);
+    private static final Color HEALTH_GREEN_SOFT = new Color(236, 253, 245);
+    private static final Color HEALTH_GREEN_TEXT = new Color(4, 120, 87);
+
+    private static final Color STOP_RED = new Color(220, 38, 38);
+    private static final Color STOP_RED_HOVER = new Color(185, 28, 28);
+
+    private static final String PAGE_HOME = "HOME";
+    private static final String PAGE_TRAVEL = "TRAVEL";
+    private static final String PAGE_BATTERY = "BATTERY";
+    private static final String PAGE_SETTINGS = "SETTINGS";
+
+    private enum NavState { IDLE, NAVIGATING, ARRIVED }
+
+    private static class Destination {
+        final String name;
+        final String subtitle;
+
+        Destination(String name, String subtitle) {
+            this.name = name;
+            this.subtitle = subtitle;
+        }
+    }
+
+    private static final Map<String, List<Destination>> FLOORS = new LinkedHashMap<>();
+    static {
+        FLOORS.put("6th Floor", List.of(
+                new Destination("Elevators", "Main Lift Bank"),
+                new Destination("Bathroom", "Accessible Restroom"),
+                new Destination("Lab Rooms", "Engineering Labs"),
+                new Destination("Door 1", "North Corridor")
+        ));
+        FLOORS.put("Lobby", List.of(
+                new Destination("Elevators", "Ground Access"),
+                new Destination("Front Desk", "Reception & Check-In"),
+                new Destination("Restrooms", "Accessible Facilities"),
+                new Destination("Entrance", "Main Building Exit")
+        ));
+    }
+
+    // Battery calculations (2 x 12 V 50 Ah LiFePO4 in series)
+    private static final int PACK_BATTERIES = 2;
+    private static final double BATTERY_AH = 50;
+    private static final double DEMO_SOC = 0.82;
+    private static final double DEMO_AMPS = 2.4;
+    private static final double[][] LIFEPO4 = {
+            {0, 10.0}, {10, 12.5}, {20, 12.8}, {30, 12.9}, {40, 13.0},
+            {50, 13.0}, {60, 13.1}, {70, 13.2}, {80, 13.3}, {90, 13.4}, {100, 13.6}
+    };
+
+    private static double packVolts(double socPercent) {
+        for (int i = 1; i < LIFEPO4.length; i++) {
+            if (socPercent <= LIFEPO4[i][0]) {
+                double t = (socPercent - LIFEPO4[i - 1][0]) / (LIFEPO4[i][0] - LIFEPO4[i - 1][0]);
+                return PACK_BATTERIES * (LIFEPO4[i - 1][1] + t * (LIFEPO4[i][1] - LIFEPO4[i - 1][1]));
+            }
+        }
+        return PACK_BATTERIES * LIFEPO4[LIFEPO4.length - 1][1];
+    }
+
+    // Frame & navigation state
+    private JFrame frame;
+    private CardLayout cardLayout;
+    private JPanel contentPanel;
+    private String activePage = PAGE_HOME;
+
+    // User profile state
+    private String userName = "User";
+    private String userDob = "";
+    private String emergencyName = "";
+    private String emergencyPhone = "";
+    private BufferedImage userAvatar;
+
+    // Header & Bottom bar widgets
+    private AvatarView headerAvatar;
+    private JLabel headerGreetingLabel;
+    private SettingsIconButton headerSettingsBtn;
+    private BottomTabButton[] bottomTabs;
+
+    // Home widgets
+    private JLabel homeReadyTitle;
+    private JLabel homeReadyMeta;
+    private JLabel homeContactNameLabel;
+    private JLabel homeContactPhoneLabel;
+
+    // Travel widgets
+    private String currentFloor = "6th Floor";
+    private final Map<String, String> floorSpots = new LinkedHashMap<>();
+    private String spot = null;
+    private String selectedDest = null;
+    private NavState navState = NavState.IDLE;
+    private String alreadyHereName = null;
+
+    private JLabel travelFloorHint;
+    private Map<String, FloorToggleButton> floorButtons = new LinkedHashMap<>();
+    private JPanel destGridPanel;
+    private JLabel youAreHereValueLabel;
+    private StatusCardPanel tripStatusCard;
+    private JLabel tripKickerLabel;
+    private JLabel tripTitleLabel;
+    private JLabel tripDetailLabel;
+
+    // Settings widgets
+    private AvatarView settingsAvatarPreview;
+    private JTextField nameField;
+    private JTextField dobField;
+    private JTextField ecNameField;
+    private JTextField ecPhoneField;
+    private JLabel settingsSavedLabel;
+
+    // Timers
+    private javax.swing.Timer navTimer;
+    private javax.swing.Timer arriveTimer;
+    private javax.swing.Timer hintTimer;
+    private static final int DEMO_WAIT_MS = 5000;
+
+    public static void main(String[] args) {
+        try {
+            UIManager.setLookAndFeel(UIManager.getCrossPlatformLookAndFeelClassName());
+        } catch (Exception ignored) {
+        }
+        SwingUtilities.invokeLater(() -> new Main().createGUI());
+    }
+
+    private void createGUI() {
+        userAvatar = loadDefaultAvatar();
+
+        frame = new JFrame("Wheelchair");
+        frame.setSize(480, 800);
+        frame.setMinimumSize(new Dimension(480, 800));
+        frame.setResizable(false);
+        frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        frame.setLocationRelativeTo(null);
+
+        BufferedImage appIcon = loadImage("assets/wheelchair-icon.png", "../public/assets/wheelchair-icon.png");
+        if (appIcon != null) {
+            frame.setIconImage(appIcon);
+        }
+
+        // For Pi fullscreen kiosk mode, uncomment the 3 lines below:
+        // frame.setUndecorated(true);
+        // GraphicsEnvironment.getLocalGraphicsEnvironment()
+        //         .getDefaultScreenDevice().setFullScreenWindow(frame);
+
+        JPanel root = new JPanel(new BorderLayout());
+        root.setBackground(BG_CANVAS);
+
+        root.add(createTopBar(), BorderLayout.NORTH);
+
+        cardLayout = new CardLayout();
+        contentPanel = new JPanel(cardLayout);
+        contentPanel.setBackground(BG_CANVAS);
+        contentPanel.add(createHomePage(), PAGE_HOME);
+        contentPanel.add(createTravelPage(), PAGE_TRAVEL);
+        contentPanel.add(createBatteryPage(), PAGE_BATTERY);
+        contentPanel.add(createSettingsPage(), PAGE_SETTINGS);
+
+        root.add(contentPanel, BorderLayout.CENTER);
+        root.add(createBottomNav(), BorderLayout.SOUTH);
+
+        frame.setContentPane(root);
+        frame.setVisible(true);
+
+        showPage(PAGE_HOME);
+        refreshTravelUI();
+        refreshHomeUI();
+    }
+
+    private static Font uiFont(int style, int size) {
+        return new Font("SansSerif", style, size);
+    }
+
+    private static Graphics2D smooth(Graphics g0) {
+        Graphics2D g = (Graphics2D) g0.create();
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        return g;
+    }
+
+    private static BufferedImage loadImage(String... paths) {
+        for (String p : paths) {
+            try {
+                File f = new File(p);
+                if (f.exists()) {
+                    return ImageIO.read(f);
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return null;
+    }
+
+    private static BufferedImage loadDefaultAvatar() {
+        return loadImage("assets/person-icon.png", "../public/assets/person-icon.png");
+    }
+
+    // ============================================================
+    // TOP BAR & BOTTOM NAV
+    // ============================================================
+
+    private JPanel createTopBar() {
+        JPanel bar = new JPanel(new BorderLayout());
+        bar.setBackground(SURFACE);
+        bar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, BORDER),
+                new EmptyBorder(10, 16, 10, 16)
+        ));
+
+        JPanel left = new JPanel();
+        left.setOpaque(false);
+        left.setLayout(new BoxLayout(left, BoxLayout.X_AXIS));
+        left.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        left.addMouseListener(new MouseAdapter() {
+            @Override public void mouseClicked(MouseEvent e) {
+                showPage(PAGE_SETTINGS);
+            }
+        });
+
+        headerAvatar = new AvatarView(40);
+        headerGreetingLabel = new JLabel("Hi, " + userName);
+        headerGreetingLabel.setFont(uiFont(Font.BOLD, 20));
+        headerGreetingLabel.setForeground(TEXT_PRIMARY);
+
+        left.add(headerAvatar);
+        left.add(Box.createHorizontalStrut(12));
+        left.add(headerGreetingLabel);
+
+        headerSettingsBtn = new SettingsIconButton();
+        headerSettingsBtn.addActionListener(e ->
+                showPage(activePage.equals(PAGE_SETTINGS) ? PAGE_HOME : PAGE_SETTINGS));
+
+        bar.add(left, BorderLayout.WEST);
+        bar.add(headerSettingsBtn, BorderLayout.EAST);
+        return bar;
+    }
+
+    private JPanel createBottomNav() {
+        JPanel nav = new JPanel(new GridLayout(1, 3));
+        nav.setBackground(SURFACE);
+        nav.setPreferredSize(new Dimension(480, 68));
+        nav.setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, BORDER));
+
+        bottomTabs = new BottomTabButton[]{
+                new BottomTabButton(PAGE_TRAVEL, "Travel", BottomTabButton.ICON_PIN),
+                new BottomTabButton(PAGE_HOME, "Home", BottomTabButton.ICON_HOME),
+                new BottomTabButton(PAGE_BATTERY, "Battery", BottomTabButton.ICON_BATTERY)
+        };
+        for (BottomTabButton tab : bottomTabs) {
+            tab.addActionListener(e -> showPage(tab.page));
+            nav.add(tab);
+        }
+        return nav;
+    }
+
+    private void showPage(String page) {
+        activePage = page;
+        cardLayout.show(contentPanel, page);
+        headerSettingsBtn.setActive(PAGE_SETTINGS.equals(page));
+        for (BottomTabButton tab : bottomTabs) {
+            tab.setActive(tab.page.equals(page));
+        }
+        if (PAGE_HOME.equals(page)) {
+            refreshHomeUI();
+        }
+    }
+
+    // ============================================================
+    // HOME PAGE
+    // ============================================================
+
+    private JPanel createHomePage() {
+        JPanel page = new JPanel();
+        page.setLayout(new BoxLayout(page, BoxLayout.Y_AXIS));
+        page.setBackground(BG_CANVAS);
+        page.setBorder(new EmptyBorder(18, 16, 18, 16));
+
+        // 1. Ready to Go?
+        JLabel readyHeading = sectionHeading("Ready to Go?");
+        page.add(readyHeading);
+        page.add(Box.createVerticalStrut(10));
+
+        RoundedPanel readyCard = new RoundedPanel(22, SURFACE, BORDER, new BorderLayout(16, 0));
+        readyCard.setBorder(new EmptyBorder(26, 20, 26, 20));
+        readyCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, 164));
+        readyCard.setPreferredSize(new Dimension(448, 164));
+        readyCard.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        readyCard.addMouseListener(new MouseAdapter() {
+            @Override public void mouseClicked(MouseEvent e) {
+                showPage(PAGE_TRAVEL);
+            }
+        });
+
+        JPanel readyText = new JPanel();
+        readyText.setOpaque(false);
+        readyText.setLayout(new BoxLayout(readyText, BoxLayout.Y_AXIS));
+        readyText.add(Box.createVerticalGlue());
+
+        homeReadyTitle = new JLabel("Tap to choose a destination");
+        homeReadyTitle.setFont(uiFont(Font.BOLD, 21));
+        homeReadyTitle.setForeground(TEXT_PRIMARY);
+        homeReadyTitle.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        homeReadyMeta = new JLabel(currentFloor + " · Hallway");
+        homeReadyMeta.setFont(uiFont(Font.PLAIN, 14));
+        homeReadyMeta.setForeground(TEXT_SECONDARY);
+        homeReadyMeta.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        readyText.add(homeReadyTitle);
+        readyText.add(Box.createVerticalStrut(8));
+        readyText.add(homeReadyMeta);
+        readyText.add(Box.createVerticalGlue());
+
+        readyCard.add(readyText, BorderLayout.CENTER);
+        readyCard.add(new MapGraphicView(), BorderLayout.EAST);
+        page.add(readyCard);
+        page.add(Box.createVerticalStrut(20));
+
+        // 2. Compressed Battery Summary
+        JPanel batteryHeader = new JPanel(new BorderLayout());
+        batteryHeader.setOpaque(false);
+        batteryHeader.setMaximumSize(new Dimension(Integer.MAX_VALUE, 32));
+        batteryHeader.setAlignmentX(Component.LEFT_ALIGNMENT);
+        batteryHeader.add(sectionSubHeading("Battery Summary"), BorderLayout.WEST);
+
+        JButton seeMoreBtn = new JButton("See more >");
+        seeMoreBtn.setFont(uiFont(Font.BOLD, 14));
+        seeMoreBtn.setForeground(BRAND_BLUE);
+        seeMoreBtn.setContentAreaFilled(false);
+        seeMoreBtn.setBorderPainted(false);
+        seeMoreBtn.setFocusPainted(false);
+        seeMoreBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        seeMoreBtn.addActionListener(e -> showPage(PAGE_BATTERY));
+        batteryHeader.add(seeMoreBtn, BorderLayout.EAST);
+
+        page.add(batteryHeader);
+        page.add(Box.createVerticalStrut(10));
+
+        int chargePct = (int) Math.round(DEMO_SOC * 100);
+        int capAh = (int) Math.round(DEMO_SOC * BATTERY_AH);
+        String voltsStr = String.format(Locale.US, "%.1f V", packVolts(chargePct));
+        String hrsStr = String.format(Locale.US, "~%.1fh", (DEMO_SOC * BATTERY_AH) / DEMO_AMPS);
+
+        JPanel summaryRow = new JPanel(new GridLayout(1, 2, 12, 0));
+        summaryRow.setOpaque(false);
+        summaryRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 96));
+        summaryRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        summaryRow.add(createCompactMetricCard("Charge", chargePct + "%",
+                capAh + "/" + (int) BATTERY_AH + " Ah · Good", new RingGaugeView(DEMO_SOC, 42)));
+        summaryRow.add(createCompactMetricCard("Output", voltsStr,
+                String.format(Locale.US, "%.1f A · %s", DEMO_AMPS, hrsStr), new BoltBadgeView()));
+
+        page.add(summaryRow);
+        page.add(Box.createVerticalStrut(20));
+
+        // 3. Emergency Contact (same 20px spacing)
+        page.add(sectionSubHeading("Emergency Contact"));
+        page.add(Box.createVerticalStrut(10));
+
+        RoundedPanel contactCard = new RoundedPanel(18, SURFACE, BORDER, new BorderLayout(12, 0));
+        contactCard.setBorder(new EmptyBorder(14, 16, 14, 16));
+        contactCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, 76));
+        contactCard.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        contactCard.addMouseListener(new MouseAdapter() {
+            @Override public void mouseClicked(MouseEvent e) {
+                showPage(PAGE_SETTINGS);
+            }
+        });
+
+        JPanel contactText = new JPanel();
+        contactText.setOpaque(false);
+        contactText.setLayout(new BoxLayout(contactText, BoxLayout.Y_AXIS));
+
+        homeContactNameLabel = new JLabel("No emergency contact set");
+        homeContactNameLabel.setFont(uiFont(Font.BOLD, 16));
+        homeContactNameLabel.setForeground(TEXT_PRIMARY);
+
+        homeContactPhoneLabel = new JLabel("Tap to add contact info in Settings");
+        homeContactPhoneLabel.setFont(uiFont(Font.PLAIN, 13));
+        homeContactPhoneLabel.setForeground(TEXT_SECONDARY);
+
+        contactText.add(homeContactNameLabel);
+        contactText.add(Box.createVerticalStrut(2));
+        contactText.add(homeContactPhoneLabel);
+
+        JLabel chevron = new JLabel(">");
+        chevron.setFont(uiFont(Font.BOLD, 16));
+        chevron.setForeground(TEXT_MUTED);
+
+        contactCard.add(contactText, BorderLayout.CENTER);
+        contactCard.add(chevron, BorderLayout.EAST);
+        page.add(contactCard);
+
+        page.add(Box.createVerticalGlue());
+        return page;
+    }
+
+    private JPanel createCompactMetricCard(String label, String val, String sub, JComponent rightGraphic) {
+        RoundedPanel card = new RoundedPanel(18, SURFACE, BORDER, new BorderLayout(8, 0));
+        card.setBorder(new EmptyBorder(12, 14, 12, 14));
+
+        JPanel info = new JPanel();
+        info.setOpaque(false);
+        info.setLayout(new BoxLayout(info, BoxLayout.Y_AXIS));
+
+        JLabel l = new JLabel(label);
+        l.setFont(uiFont(Font.BOLD, 12));
+        l.setForeground(TEXT_MUTED);
+
+        JLabel v = new JLabel(val);
+        v.setFont(uiFont(Font.BOLD, 22));
+        v.setForeground(TEXT_PRIMARY);
+
+        JLabel s = new JLabel(sub);
+        s.setFont(uiFont(Font.PLAIN, 12));
+        s.setForeground(TEXT_SECONDARY);
+
+        info.add(l);
+        info.add(Box.createVerticalStrut(2));
+        info.add(v);
+        info.add(Box.createVerticalStrut(2));
+        info.add(s);
+
+        card.add(info, BorderLayout.CENTER);
+        card.add(rightGraphic, BorderLayout.EAST);
+        return card;
+    }
+
+    private void refreshHomeUI() {
+        String locSummary = (navState == NavState.NAVIGATING && selectedDest != null)
+                ? "Heading to " + selectedDest
+                : (spot != null ? "At " + spot : "Hallway");
+        homeReadyTitle.setText(navState == NavState.NAVIGATING && selectedDest != null
+                ? "Navigating to " + selectedDest
+                : "Tap to choose a destination");
+        homeReadyMeta.setText(currentFloor + " · " + locSummary);
+
+        String ecN = emergencyName.trim();
+        String ecP = emergencyPhone.trim();
+        homeContactNameLabel.setText(ecN.isEmpty() ? "No emergency contact set" : ecN);
+        homeContactPhoneLabel.setText(ecP.isEmpty() ? "Tap to add contact info in Settings" : ecP);
+    }
+
+    // ============================================================
+    // TRAVEL PAGE (Zero scroll to STOP)
+    // ============================================================
+
+    private JPanel createTravelPage() {
+        JPanel page = new JPanel(new BorderLayout(0, 10));
+        page.setBackground(BG_CANVAS);
+        page.setBorder(new EmptyBorder(12, 14, 12, 14));
+
+        // 1. Site Location card (6th Floor / Lobby)
+        RoundedPanel siteCard = new RoundedPanel(18, SURFACE, BORDER, new BorderLayout(0, 8));
+        siteCard.setBorder(new EmptyBorder(12, 14, 12, 14));
+
+        JPanel siteHeader = new JPanel(new BorderLayout());
+        siteHeader.setOpaque(false);
+        JLabel siteTitle = new JLabel("Site Location");
+        siteTitle.setFont(uiFont(Font.BOLD, 16));
+        siteTitle.setForeground(TEXT_PRIMARY);
+        travelFloorHint = new JLabel(currentFloor);
+        travelFloorHint.setFont(uiFont(Font.BOLD, 13));
+        travelFloorHint.setForeground(TEXT_MUTED);
+        siteHeader.add(siteTitle, BorderLayout.WEST);
+        siteHeader.add(travelFloorHint, BorderLayout.EAST);
+
+        JPanel floorGrid = new JPanel(new GridLayout(1, 2, 8, 0));
+        floorGrid.setOpaque(false);
+        for (String floor : FLOORS.keySet()) {
+            FloorToggleButton btn = new FloorToggleButton(floor);
+            btn.addActionListener(e -> changeFloor(floor));
+            floorButtons.put(floor, btn);
+            floorGrid.add(btn);
+        }
+
+        siteCard.add(siteHeader, BorderLayout.NORTH);
+        siteCard.add(floorGrid, BorderLayout.CENTER);
+        page.add(siteCard, BorderLayout.NORTH);
+
+        // 2. Center: Where would you like to go? (2x2 grid)
+        JPanel centerWrap = new JPanel(new BorderLayout(0, 8));
+        centerWrap.setOpaque(false);
+        centerWrap.add(sectionSubHeading("Where would you like to go?"), BorderLayout.NORTH);
+
+        destGridPanel = new JPanel(new GridLayout(2, 2, 10, 10));
+        destGridPanel.setOpaque(false);
+        centerWrap.add(destGridPanel, BorderLayout.CENTER);
+        page.add(centerWrap, BorderLayout.CENTER);
+
+        // 3. Bottom stack: Status cards + 84px STOP button
+        JPanel bottomStack = new JPanel();
+        bottomStack.setOpaque(false);
+        bottomStack.setLayout(new BoxLayout(bottomStack, BoxLayout.Y_AXIS));
+
+        JPanel statusRow = new JPanel(new GridLayout(1, 2, 10, 0));
+        statusRow.setOpaque(false);
+        statusRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 74));
+        statusRow.setPreferredSize(new Dimension(452, 74));
+
+        RoundedPanel hereCard = new RoundedPanel(16, SURFACE, BORDER, new BorderLayout());
+        hereCard.setBorder(new EmptyBorder(10, 12, 10, 12));
+        JPanel hereInner = new JPanel();
+        hereInner.setOpaque(false);
+        hereInner.setLayout(new BoxLayout(hereInner, BoxLayout.Y_AXIS));
+        JLabel hereKicker = new JLabel("You are here");
+        hereKicker.setFont(uiFont(Font.BOLD, 11));
+        hereKicker.setForeground(TEXT_MUTED);
+        youAreHereValueLabel = new JLabel("Hallway");
+        youAreHereValueLabel.setFont(uiFont(Font.BOLD, 15));
+        youAreHereValueLabel.setForeground(TEXT_PRIMARY);
+        hereInner.add(Box.createVerticalGlue());
+        hereInner.add(hereKicker);
+        hereInner.add(Box.createVerticalStrut(2));
+        hereInner.add(youAreHereValueLabel);
+        hereInner.add(Box.createVerticalGlue());
+        hereCard.add(hereInner, BorderLayout.CENTER);
+
+        tripStatusCard = new StatusCardPanel();
+        tripStatusCard.setBorder(new EmptyBorder(10, 12, 10, 12));
+        JPanel tripInner = new JPanel();
+        tripInner.setOpaque(false);
+        tripInner.setLayout(new BoxLayout(tripInner, BoxLayout.Y_AXIS));
+        tripKickerLabel = new JLabel("Trip Status");
+        tripKickerLabel.setFont(uiFont(Font.BOLD, 11));
+        tripTitleLabel = new JLabel("Ready to go");
+        tripTitleLabel.setFont(uiFont(Font.BOLD, 15));
+        tripDetailLabel = new JLabel("Tap a destination");
+        tripDetailLabel.setFont(uiFont(Font.PLAIN, 12));
+        tripInner.add(Box.createVerticalGlue());
+        tripInner.add(tripKickerLabel);
+        tripInner.add(Box.createVerticalStrut(2));
+        tripInner.add(tripTitleLabel);
+        tripInner.add(Box.createVerticalStrut(1));
+        tripInner.add(tripDetailLabel);
+        tripInner.add(Box.createVerticalGlue());
+        tripStatusCard.add(tripInner, BorderLayout.CENTER);
+
+        statusRow.add(hereCard);
+        statusRow.add(tripStatusCard);
+
+        StopButton stopBtn = new StopButton();
+        stopBtn.setAlignmentX(Component.LEFT_ALIGNMENT);
+        stopBtn.addActionListener(e -> resetNavigation());
+
+        statusRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+        bottomStack.add(statusRow);
+        bottomStack.add(Box.createVerticalStrut(10));
+        bottomStack.add(stopBtn);
+
+        page.add(bottomStack, BorderLayout.SOUTH);
+        return page;
+    }
+
+    private void changeFloor(String floor) {
+        if (navState == NavState.NAVIGATING) return;
+        if (!FLOORS.containsKey(floor)) return;
+        floorSpots.put(currentFloor, spot);
+        currentFloor = floor;
+        spot = floorSpots.get(floor);
+        resetNavigation();
+    }
+
+    private void selectDestination(Destination dest) {
+        if (navState != NavState.IDLE) return;
+
+        if (dest.name.equals(spot)) {
+            alreadyHereName = dest.name;
+            refreshTravelUI();
+            if (hintTimer != null) hintTimer.stop();
+            hintTimer = new javax.swing.Timer(2000, e -> {
+                alreadyHereName = null;
+                refreshTravelUI();
+            });
+            hintTimer.setRepeats(false);
+            hintTimer.start();
+            return;
+        }
+
+        alreadyHereName = null;
+        selectedDest = dest.name;
+        navState = NavState.NAVIGATING;
+        spot = null;
+        refreshTravelUI();
+        refreshHomeUI();
+
+        if (navTimer != null) navTimer.stop();
+        if (arriveTimer != null) arriveTimer.stop();
+
+        navTimer = new javax.swing.Timer(DEMO_WAIT_MS, e -> {
+            spot = dest.name;
+            navState = NavState.ARRIVED;
+            refreshTravelUI();
+            refreshHomeUI();
+
+            arriveTimer = new javax.swing.Timer(3000, ev -> resetNavigation());
+            arriveTimer.setRepeats(false);
+            arriveTimer.start();
+        });
+        navTimer.setRepeats(false);
+        navTimer.start();
+    }
+
+    private void resetNavigation() {
+        if (navTimer != null) navTimer.stop();
+        if (arriveTimer != null) arriveTimer.stop();
+        selectedDest = null;
+        navState = NavState.IDLE;
+        alreadyHereName = null;
+        refreshTravelUI();
+        refreshHomeUI();
+    }
+
+    private void refreshTravelUI() {
+        travelFloorHint.setText(navState == NavState.NAVIGATING ? "Locked during trip" : currentFloor);
+        for (Map.Entry<String, FloorToggleButton> entry : floorButtons.entrySet()) {
+            entry.getValue().setActive(entry.getKey().equals(currentFloor));
+            entry.getValue().setEnabled(navState != NavState.NAVIGATING);
+        }
+
+        destGridPanel.removeAll();
+        List<Destination> destinations = FLOORS.get(currentFloor);
+        if (destinations != null) {
+            for (Destination d : destinations) {
+                boolean isSel = d.name.equals(selectedDest);
+                boolean isHere = d.name.equals(spot) && navState == NavState.IDLE;
+                DestinationTile tile = new DestinationTile(d, isSel, isHere);
+                tile.setEnabled(navState == NavState.IDLE);
+                tile.addActionListener(e -> selectDestination(d));
+                destGridPanel.add(tile);
+            }
+        }
+        destGridPanel.revalidate();
+        destGridPanel.repaint();
+
+        youAreHereValueLabel.setText(spot != null ? spot : "Hallway");
+
+        if (alreadyHereName != null && navState == NavState.IDLE) {
+            tripStatusCard.setColors(SURFACE, BORDER);
+            tripKickerLabel.setForeground(TEXT_MUTED);
+            tripTitleLabel.setForeground(TEXT_PRIMARY);
+            tripDetailLabel.setForeground(TEXT_SECONDARY);
+            tripKickerLabel.setText("Trip Status");
+            tripTitleLabel.setText("You're already here");
+            tripDetailLabel.setText("At " + alreadyHereName);
+        } else if (navState == NavState.NAVIGATING && selectedDest != null) {
+            tripStatusCard.setColors(BRAND_NAVY, BRAND_NAVY);
+            tripKickerLabel.setForeground(new Color(255, 255, 255, 200));
+            tripTitleLabel.setForeground(Color.WHITE);
+            tripDetailLabel.setForeground(new Color(255, 255, 255, 220));
+            tripKickerLabel.setText("Heading Out");
+            tripTitleLabel.setText("Heading to " + selectedDest);
+            tripDetailLabel.setText("Waiting...");
+        } else if (navState == NavState.ARRIVED && selectedDest != null) {
+            tripStatusCard.setColors(HEALTH_GREEN, HEALTH_GREEN);
+            tripKickerLabel.setForeground(new Color(255, 255, 255, 200));
+            tripTitleLabel.setForeground(Color.WHITE);
+            tripDetailLabel.setForeground(new Color(255, 255, 255, 220));
+            tripKickerLabel.setText("Arrived");
+            tripTitleLabel.setText("You have arrived!");
+            tripDetailLabel.setText("At " + selectedDest);
+        } else {
+            tripStatusCard.setColors(SURFACE, BORDER);
+            tripKickerLabel.setForeground(TEXT_MUTED);
+            tripTitleLabel.setForeground(TEXT_PRIMARY);
+            tripDetailLabel.setForeground(TEXT_SECONDARY);
+            tripKickerLabel.setText("Trip Status");
+            tripTitleLabel.setText("Ready to go");
+            tripDetailLabel.setText("Tap a destination");
+        }
+    }
+
+    // ============================================================
+    // BATTERY PAGE (2x2 Battery Information grid)
+    // ============================================================
+
+    private JPanel createBatteryPage() {
+        JPanel page = new JPanel();
+        page.setLayout(new BoxLayout(page, BoxLayout.Y_AXIS));
+        page.setBackground(BG_CANVAS);
+        page.setBorder(new EmptyBorder(18, 16, 18, 16));
+
+        page.add(sectionHeading("Battery Information"));
+        page.add(Box.createVerticalStrut(14));
+
+        int chargePct = (int) Math.round(DEMO_SOC * 100);
+        int capAh = (int) Math.round(DEMO_SOC * BATTERY_AH);
+        String voltsStr = String.format(Locale.US, "%.1f V", packVolts(chargePct));
+        String ampsStr = String.format(Locale.US, "%.1f A", DEMO_AMPS);
+        String hrsStr = String.format(Locale.US, "~%.1f hrs est. runtime", (DEMO_SOC * BATTERY_AH) / DEMO_AMPS);
+
+        JPanel grid = new JPanel(new GridLayout(2, 2, 14, 14));
+        grid.setOpaque(false);
+        grid.setMaximumSize(new Dimension(Integer.MAX_VALUE, 330));
+        grid.setPreferredSize(new Dimension(448, 330));
+        grid.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        grid.add(createBatteryInfoCard("State of Charge", chargePct + "%", "Good health",
+                new RingGaugeView(DEMO_SOC, 52)));
+        grid.add(createBatteryInfoCard("Usable Capacity", capAh + " / " + (int) BATTERY_AH + " Ah",
+                "LGECOLFP 50 Ah BMS", null));
+        grid.add(createBatteryInfoCard("Pack Voltage", voltsStr, "24V LiFePO4 pack", null));
+        grid.add(createBatteryInfoCard("Current Draw", ampsStr, hrsStr, null));
+
+        page.add(grid);
+        page.add(Box.createVerticalGlue());
+        return page;
+    }
+
+    private JPanel createBatteryInfoCard(String title, String value, String sub, JComponent accessory) {
+        RoundedPanel card = new RoundedPanel(20, SURFACE, BORDER, new BorderLayout(8, 10));
+        card.setBorder(new EmptyBorder(18, 16, 18, 16));
+
+        JLabel titleLbl = new JLabel(title);
+        titleLbl.setFont(uiFont(Font.BOLD, 13));
+        titleLbl.setForeground(TEXT_MUTED);
+        card.add(titleLbl, BorderLayout.NORTH);
+
+        JPanel bottom = new JPanel(new BorderLayout(8, 0));
+        bottom.setOpaque(false);
+
+        JPanel valWrap = new JPanel();
+        valWrap.setOpaque(false);
+        valWrap.setLayout(new BoxLayout(valWrap, BoxLayout.Y_AXIS));
+        JLabel v = new JLabel(value);
+        v.setFont(uiFont(Font.BOLD, 26));
+        v.setForeground(TEXT_PRIMARY);
+        JLabel s = new JLabel(sub);
+        s.setFont(uiFont(Font.PLAIN, 12));
+        s.setForeground(TEXT_SECONDARY);
+        valWrap.add(Box.createVerticalGlue());
+        valWrap.add(v);
+        valWrap.add(Box.createVerticalStrut(4));
+        valWrap.add(s);
+
+        bottom.add(valWrap, BorderLayout.CENTER);
+        if (accessory != null) {
+            bottom.add(accessory, BorderLayout.EAST);
+        }
+        card.add(bottom, BorderLayout.CENTER);
+        return card;
+    }
+
+    // ============================================================
+    // SETTINGS PAGE (User Settings: Upload Image, Name, DOB, Emergency Contact)
+    // ============================================================
+
+    private JPanel createSettingsPage() {
+        JPanel page = new JPanel();
+        page.setLayout(new BoxLayout(page, BoxLayout.Y_AXIS));
+        page.setBackground(BG_CANVAS);
+        page.setBorder(new EmptyBorder(18, 16, 18, 16));
+
+        page.add(sectionHeading("User Settings"));
+        page.add(Box.createVerticalStrut(14));
+
+        RoundedPanel formCard = new RoundedPanel(22, SURFACE, BORDER, new BorderLayout());
+        formCard.setBorder(new EmptyBorder(20, 18, 20, 18));
+        formCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, 520));
+        formCard.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JPanel stack = new JPanel();
+        stack.setOpaque(false);
+        stack.setLayout(new BoxLayout(stack, BoxLayout.Y_AXIS));
+
+        // Photo row
+        JPanel photoRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 14, 0));
+        photoRow.setOpaque(false);
+        photoRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+        settingsAvatarPreview = new AvatarView(54);
+        JButton uploadBtn = new JButton("Upload Image");
+        uploadBtn.setFont(uiFont(Font.BOLD, 14));
+        uploadBtn.setFocusPainted(false);
+        uploadBtn.addActionListener(e -> chooseProfileImage());
+        photoRow.add(settingsAvatarPreview);
+        photoRow.add(uploadBtn);
+
+        stack.add(photoRow);
+        stack.add(Box.createVerticalStrut(16));
+
+        nameField = addFormField(stack, "Name", userName);
+        dobField = addFormField(stack, "DOB (YYYY-MM-DD)", userDob);
+        ecNameField = addFormField(stack, "Emergency Contact", emergencyName);
+        ecPhoneField = addFormField(stack, "Emergency Contact Phone", emergencyPhone);
+
+        JPanel saveRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 0));
+        saveRow.setOpaque(false);
+        saveRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        PrimaryButton saveBtn = new PrimaryButton("Save Profile");
+        saveBtn.addActionListener(e -> saveProfile());
+        settingsSavedLabel = new JLabel("");
+        settingsSavedLabel.setFont(uiFont(Font.BOLD, 14));
+        settingsSavedLabel.setForeground(HEALTH_GREEN_TEXT);
+
+        saveRow.add(saveBtn);
+        saveRow.add(settingsSavedLabel);
+        stack.add(saveRow);
+
+        formCard.add(stack, BorderLayout.CENTER);
+        page.add(formCard);
+        page.add(Box.createVerticalGlue());
+        return page;
+    }
+
+    private JTextField addFormField(JPanel parent, String labelText, String initialValue) {
+        JLabel label = new JLabel(labelText);
+        label.setFont(uiFont(Font.BOLD, 13));
+        label.setForeground(TEXT_SECONDARY);
+        label.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JTextField field = new JTextField(initialValue);
+        field.setFont(uiFont(Font.PLAIN, 15));
+        field.setMaximumSize(new Dimension(Integer.MAX_VALUE, 42));
+        field.setPreferredSize(new Dimension(400, 42));
+        field.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        parent.add(label);
+        parent.add(Box.createVerticalStrut(4));
+        parent.add(field);
+        parent.add(Box.createVerticalStrut(12));
+        return field;
+    }
+
+    private void chooseProfileImage() {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setFileFilter(new FileNameExtensionFilter("Images", "png", "jpg", "jpeg"));
+        if (chooser.showOpenDialog(frame) == JFileChooser.APPROVE_OPTION) {
+            try {
+                BufferedImage img = ImageIO.read(chooser.getSelectedFile());
+                if (img != null) {
+                    userAvatar = img;
+                    headerAvatar.repaint();
+                    settingsAvatarPreview.repaint();
+                }
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void saveProfile() {
+        String n = nameField.getText().trim();
+        userName = n.isEmpty() ? "User" : n;
+        userDob = dobField.getText().trim();
+        emergencyName = ecNameField.getText().trim();
+        emergencyPhone = ecPhoneField.getText().trim();
+
+        headerGreetingLabel.setText("Hi, " + userName);
+        refreshHomeUI();
+
+        settingsSavedLabel.setText("Saved");
+        javax.swing.Timer t = new javax.swing.Timer(2000, e -> settingsSavedLabel.setText(""));
+        t.setRepeats(false);
+        t.start();
+    }
+
+    // ============================================================
+    // HELPERS & CUSTOM SWING COMPONENTS
+    // ============================================================
+
+    private static JLabel sectionHeading(String text) {
+        JLabel l = new JLabel(text);
+        l.setFont(uiFont(Font.BOLD, 22));
+        l.setForeground(TEXT_PRIMARY);
+        l.setAlignmentX(Component.LEFT_ALIGNMENT);
+        return l;
+    }
+
+    private static JLabel sectionSubHeading(String text) {
+        JLabel l = new JLabel(text);
+        l.setFont(uiFont(Font.BOLD, 18));
+        l.setForeground(TEXT_PRIMARY);
+        l.setAlignmentX(Component.LEFT_ALIGNMENT);
+        return l;
+    }
+
+    private static class RoundedPanel extends JPanel {
+        private final int radius;
+        private final Color fill;
+        private final Color stroke;
+
+        RoundedPanel(int radius, Color fill, Color stroke, LayoutManager layout) {
+            super(layout);
+            this.radius = radius;
+            this.fill = fill;
+            this.stroke = stroke;
+            setOpaque(false);
+            setAlignmentX(Component.LEFT_ALIGNMENT);
+        }
+
+        @Override
+        protected void paintComponent(Graphics g0) {
+            Graphics2D g = smooth(g0);
+            RoundRectangle2D r = new RoundRectangle2D.Double(0.5, 0.5, getWidth() - 1, getHeight() - 1, radius, radius);
+            g.setColor(fill);
+            g.fill(r);
+            g.setColor(stroke);
+            g.draw(r);
+            g.dispose();
+        }
+    }
+
+    private static class StatusCardPanel extends JPanel {
+        private Color fill = SURFACE;
+        private Color stroke = BORDER;
+
+        StatusCardPanel() {
+            super(new BorderLayout());
+            setOpaque(false);
+        }
+
+        void setColors(Color fill, Color stroke) {
+            this.fill = fill;
+            this.stroke = stroke;
+            repaint();
+        }
+
+        @Override
+        protected void paintComponent(Graphics g0) {
+            Graphics2D g = smooth(g0);
+            RoundRectangle2D r = new RoundRectangle2D.Double(0.5, 0.5, getWidth() - 1, getHeight() - 1, 16, 16);
+            g.setColor(fill);
+            g.fill(r);
+            g.setColor(stroke);
+            g.draw(r);
+            g.dispose();
+        }
+    }
+
+    private class AvatarView extends JComponent {
+        private final int size;
+
+        AvatarView(int size) {
+            this.size = size;
+            Dimension d = new Dimension(size, size);
+            setPreferredSize(d);
+            setMinimumSize(d);
+            setMaximumSize(d);
+        }
+
+        @Override
+        protected void paintComponent(Graphics g0) {
+            Graphics2D g = smooth(g0);
+            Shape circle = new Ellipse2D.Double(0, 0, size, size);
+            if (userAvatar != null) {
+                g.setClip(circle);
+                g.drawImage(userAvatar, 0, 0, size, size, null);
+            } else {
+                g.setColor(BRAND_BLUE);
+                g.fill(circle);
+                g.setColor(Color.WHITE);
+                g.fill(new Ellipse2D.Double(size * 0.34, size * 0.22, size * 0.32, size * 0.32));
+                g.fill(new Arc2D.Double(size * 0.20, size * 0.58, size * 0.60, size * 0.48, 0, 180, Arc2D.CHORD));
+            }
+            g.dispose();
+        }
+    }
+
+    private static class SettingsIconButton extends JButton {
+        private boolean active;
+
+        SettingsIconButton() {
+            setContentAreaFilled(false);
+            setBorderPainted(false);
+            setFocusPainted(false);
+            setPreferredSize(new Dimension(44, 44));
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        }
+
+        void setActive(boolean a) {
+            active = a;
+            repaint();
+        }
+
+        @Override
+        protected void paintComponent(Graphics g0) {
+            Graphics2D g = smooth(g0);
+            RoundRectangle2D r = new RoundRectangle2D.Double(0.5, 0.5, getWidth() - 1, getHeight() - 1, 14, 14);
+            g.setColor(active ? BRAND_BLUE_SOFT : SURFACE);
+            g.fill(r);
+            g.setColor(active ? BRAND_BLUE : BORDER);
+            g.draw(r);
+
+            double cx = getWidth() / 2.0, cy = getHeight() / 2.0;
+            g.setColor(active ? BRAND_BLUE : TEXT_SECONDARY);
+            g.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g.draw(new Ellipse2D.Double(cx - 4, cy - 4, 8, 8));
+            for (int i = 0; i < 8; i++) {
+                double a = i * Math.PI / 4.0;
+                g.draw(new Line2D.Double(cx + Math.cos(a) * 6.5, cy + Math.sin(a) * 6.5,
+                        cx + Math.cos(a) * 9.5, cy + Math.sin(a) * 9.5));
+            }
+            g.dispose();
+        }
+    }
+
+    private static class BottomTabButton extends JButton {
+        static final int ICON_PIN = 0, ICON_HOME = 1, ICON_BATTERY = 2;
+        final String page;
+        private final String label;
+        private final int iconType;
+        private boolean active;
+
+        BottomTabButton(String page, String label, int iconType) {
+            this.page = page;
+            this.label = label;
+            this.iconType = iconType;
+            setContentAreaFilled(false);
+            setBorderPainted(false);
+            setFocusPainted(false);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        }
+
+        void setActive(boolean a) {
+            active = a;
+            repaint();
+        }
+
+        @Override
+        protected void paintComponent(Graphics g0) {
+            Graphics2D g = smooth(g0);
+            Color fg = active ? BRAND_BLUE : TEXT_MUTED;
+            g.setColor(fg);
+            g.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+
+            double cx = getWidth() / 2.0;
+            double cy = 22;
+            if (iconType == ICON_PIN) {
+                Path2D p = new Path2D.Double();
+                p.moveTo(cx, cy + 9);
+                p.curveTo(cx - 8, cy + 2, cx - 8, cy - 9, cx, cy - 9);
+                p.curveTo(cx + 8, cy - 9, cx + 8, cy + 2, cx, cy + 9);
+                g.draw(p);
+                g.draw(new Ellipse2D.Double(cx - 2.5, cy - 4.5, 5, 5));
+            } else if (iconType == ICON_HOME) {
+                Path2D h = new Path2D.Double();
+                h.moveTo(cx, cy - 9);
+                h.lineTo(cx + 9, cy - 1);
+                h.lineTo(cx + 7, cy - 1);
+                h.lineTo(cx + 7, cy + 8);
+                h.lineTo(cx - 7, cy + 8);
+                h.lineTo(cx - 7, cy - 1);
+                h.lineTo(cx - 9, cy - 1);
+                h.closePath();
+                g.draw(h);
+            } else {
+                g.draw(new RoundRectangle2D.Double(cx - 10, cy - 6, 18, 12, 3, 3));
+                g.fill(new Rectangle2D.Double(cx + 8, cy - 2.5, 2.5, 5));
+                g.fill(new Rectangle2D.Double(cx - 7, cy - 3, 7, 6));
+            }
+
+            g.setFont(uiFont(Font.BOLD, 12));
+            FontMetrics fm = g.getFontMetrics();
+            g.drawString(label, (getWidth() - fm.stringWidth(label)) / 2, getHeight() - 12);
+            g.dispose();
+        }
+    }
+
+    private static class FloorToggleButton extends JButton {
+        private final String text;
+        private boolean active;
+
+        FloorToggleButton(String text) {
+            this.text = text;
+            setContentAreaFilled(false);
+            setBorderPainted(false);
+            setFocusPainted(false);
+            setPreferredSize(new Dimension(100, 44));
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        }
+
+        void setActive(boolean a) {
+            active = a;
+            repaint();
+        }
+
+        @Override
+        protected void paintComponent(Graphics g0) {
+            Graphics2D g = smooth(g0);
+            RoundRectangle2D r = new RoundRectangle2D.Double(0.5, 0.5, getWidth() - 1, getHeight() - 1, 12, 12);
+            g.setColor(active ? BRAND_BLUE : SURFACE_SUBTLE);
+            g.fill(r);
+            g.setColor(active ? BRAND_BLUE : BORDER);
+            g.draw(r);
+
+            g.setFont(uiFont(Font.BOLD, 14));
+            g.setColor(active ? Color.WHITE : TEXT_SECONDARY);
+            FontMetrics fm = g.getFontMetrics();
+            g.drawString(text, (getWidth() - fm.stringWidth(text)) / 2,
+                    (getHeight() - fm.getHeight()) / 2 + fm.getAscent());
+            g.dispose();
+        }
+    }
+
+    private static class DestinationTile extends JButton {
+        private final Destination dest;
+        private final boolean selected;
+        private final boolean here;
+
+        DestinationTile(Destination dest, boolean selected, boolean here) {
+            this.dest = dest;
+            this.selected = selected;
+            this.here = here;
+            setContentAreaFilled(false);
+            setBorderPainted(false);
+            setFocusPainted(false);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        }
+
+        @Override
+        protected void paintComponent(Graphics g0) {
+            Graphics2D g = smooth(g0);
+            int w = getWidth(), h = getHeight();
+            RoundRectangle2D r = new RoundRectangle2D.Double(0.5, 0.5, w - 1, h - 1, 18, 18);
+
+            Color fill = here ? HEALTH_GREEN_SOFT : selected ? BRAND_BLUE_SOFT : SURFACE;
+            Color stroke = here ? HEALTH_GREEN : selected ? BRAND_BLUE : BORDER;
+            g.setColor(fill);
+            g.fill(r);
+            g.setColor(stroke);
+            g.draw(r);
+
+            String badge = here ? "Here" : selected ? "Selected" : "Go";
+            Color badgeColor = here ? HEALTH_GREEN_TEXT : selected ? BRAND_BLUE : TEXT_MUTED;
+            g.setFont(uiFont(Font.BOLD, 12));
+            g.setColor(badgeColor);
+            FontMetrics bm = g.getFontMetrics();
+            g.drawString(badge, w - 14 - bm.stringWidth(badge), 24);
+
+            g.setFont(uiFont(Font.BOLD, 16));
+            g.setColor(TEXT_PRIMARY);
+            g.drawString(dest.name, 14, h - 28);
+
+            g.setFont(uiFont(Font.PLAIN, 12));
+            g.setColor(TEXT_MUTED);
+            g.drawString(dest.subtitle, 14, h - 12);
+            g.dispose();
+        }
+    }
+
+    private static class StopButton extends JButton {
+        StopButton() {
+            setContentAreaFilled(false);
+            setBorderPainted(false);
+            setFocusPainted(false);
+            setPreferredSize(new Dimension(452, 84));
+            setMaximumSize(new Dimension(Integer.MAX_VALUE, 84));
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        }
+
+        @Override
+        protected void paintComponent(Graphics g0) {
+            Graphics2D g = smooth(g0);
+            int w = getWidth(), h = getHeight();
+            RoundRectangle2D r = new RoundRectangle2D.Double(0, 0, w - 1, h - 1, 18, 18);
+            g.setColor(getModel().isPressed() ? STOP_RED_HOVER : STOP_RED);
+            g.fill(r);
+
+            g.setFont(uiFont(Font.BOLD, 24));
+            g.setColor(Color.WHITE);
+            FontMetrics fm = g.getFontMetrics();
+            g.drawString("STOP", (w - fm.stringWidth("STOP")) / 2, (h - fm.getHeight()) / 2 + fm.getAscent());
+            g.dispose();
+        }
+    }
+
+    private static class PrimaryButton extends JButton {
+        private final String label;
+
+        PrimaryButton(String label) {
+            this.label = label;
+            setContentAreaFilled(false);
+            setBorderPainted(false);
+            setFocusPainted(false);
+            setPreferredSize(new Dimension(140, 44));
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        }
+
+        @Override
+        protected void paintComponent(Graphics g0) {
+            Graphics2D g = smooth(g0);
+            RoundRectangle2D r = new RoundRectangle2D.Double(0, 0, getWidth(), getHeight(), 12, 12);
+            g.setColor(BRAND_BLUE);
+            g.fill(r);
+            g.setFont(uiFont(Font.BOLD, 14));
+            g.setColor(Color.WHITE);
+            FontMetrics fm = g.getFontMetrics();
+            g.drawString(label, (getWidth() - fm.stringWidth(label)) / 2,
+                    (getHeight() - fm.getHeight()) / 2 + fm.getAscent());
+            g.dispose();
+        }
+    }
+
+    private static class RingGaugeView extends JComponent {
+        private final double soc;
+        private final int size;
+
+        RingGaugeView(double soc, int size) {
+            this.soc = soc;
+            this.size = size;
+            Dimension d = new Dimension(size, size);
+            setPreferredSize(d);
+            setMinimumSize(d);
+            setMaximumSize(d);
+        }
+
+        @Override
+        protected void paintComponent(Graphics g0) {
+            Graphics2D g = smooth(g0);
+            double pad = 4;
+            double d = size - pad * 2;
+            g.setStroke(new BasicStroke(5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g.setColor(BORDER);
+            g.draw(new Arc2D.Double(pad, pad, d, d, 0, 360, Arc2D.OPEN));
+            g.setColor(HEALTH_GREEN);
+            g.draw(new Arc2D.Double(pad, pad, d, d, 90, -360 * soc, Arc2D.OPEN));
+            g.dispose();
+        }
+    }
+
+    private static class BoltBadgeView extends JComponent {
+        BoltBadgeView() {
+            Dimension d = new Dimension(40, 40);
+            setPreferredSize(d);
+            setMinimumSize(d);
+            setMaximumSize(d);
+        }
+
+        @Override
+        protected void paintComponent(Graphics g0) {
+            Graphics2D g = smooth(g0);
+            g.setColor(BRAND_BLUE_SOFT);
+            g.fill(new RoundRectangle2D.Double(0, 0, 40, 40, 12, 12));
+            g.setColor(BRAND_BLUE);
+            Path2D bolt = new Path2D.Double();
+            bolt.moveTo(22, 10);
+            bolt.lineTo(14, 21);
+            bolt.lineTo(20, 21);
+            bolt.lineTo(18, 30);
+            bolt.lineTo(26, 19);
+            bolt.lineTo(20, 19);
+            bolt.closePath();
+            g.fill(bolt);
+            g.dispose();
+        }
+    }
+
+    private static class MapGraphicView extends JComponent {
+        MapGraphicView() {
+            Dimension d = new Dimension(104, 70);
+            setPreferredSize(d);
+            setMinimumSize(d);
+            setMaximumSize(d);
+        }
+
+        @Override
+        protected void paintComponent(Graphics g0) {
+            Graphics2D g = smooth(g0);
+            Path2D map = new Path2D.Double();
+            map.moveTo(6, 16);
+            map.lineTo(32, 8);
+            map.lineTo(58, 18);
+            map.lineTo(84, 10);
+            map.lineTo(84, 54);
+            map.lineTo(58, 62);
+            map.lineTo(32, 52);
+            map.lineTo(6, 60);
+            map.closePath();
+            g.setColor(BRAND_BLUE_SOFT);
+            g.fill(map);
+            g.setColor(BRAND_BLUE);
+            g.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g.draw(map);
+
+            double px = 72, py = 34;
+            Path2D pin = new Path2D.Double();
+            pin.moveTo(px, py);
+            pin.curveTo(px - 7, py - 8, px - 7, py - 18, px, py - 18);
+            pin.curveTo(px + 7, py - 18, px + 7, py - 8, px, py);
+            g.fill(pin);
+            g.setColor(Color.WHITE);
+            g.fill(new Ellipse2D.Double(px - 2.5, py - 14.5, 5, 5));
+            g.dispose();
+        }
+    }
+}

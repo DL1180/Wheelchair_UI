@@ -13,17 +13,22 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Self-Guiding Wheelchair UI — Java Swing (Vertical 480x800 Pi Display)
- * Zero external JAR dependencies: compiles and runs with standard JDK 17+.
+ * Self-Guiding Wheelchair UI — Java Swing
+ * Designed for Raspberry Pi 5 vertical touchscreen (720 x 1280 portrait)
+ * with automatic primary display detection, borderless fullscreen kiosk mode,
+ * and proportional scaling across resolutions. JDK 17+ compatible, zero external JARs.
  */
 public class Main {
+
+    // Base design dimensions (scales proportionally to 720x1280 or any portrait screen)
+    private static final double BASE_W = 480.0;
+    private static final double BASE_H = 800.0;
 
     // Health-app color palette
     private static final Color BG_CANVAS = new Color(244, 247, 251);
     private static final Color SURFACE = Color.WHITE;
     private static final Color SURFACE_SUBTLE = new Color(237, 242, 250);
     private static final Color BORDER = new Color(225, 232, 242);
-    private static final Color BORDER_STRONG = new Color(200, 212, 230);
 
     private static final Color TEXT_PRIMARY = new Color(20, 28, 46);
     private static final Color TEXT_SECONDARY = new Color(78, 93, 120);
@@ -93,6 +98,11 @@ public class Main {
         return PACK_BATTERIES * LIFEPO4[LIFEPO4.length - 1][1];
     }
 
+    // Display scaling state
+    private double uiScale = 1.5; // defaults to 720x1280 portrait scale (720/480 = 1.5)
+    private int screenWidth = 720;
+    private int screenHeight = 1280;
+
     // Frame & navigation state
     private JFrame frame;
     private CardLayout cardLayout;
@@ -127,7 +137,7 @@ public class Main {
     private String alreadyHereName = null;
 
     private JLabel travelFloorHint;
-    private Map<String, FloorToggleButton> floorButtons = new LinkedHashMap<>();
+    private final Map<String, FloorToggleButton> floorButtons = new LinkedHashMap<>();
     private JPanel destGridPanel;
     private JLabel youAreHereValueLabel;
     private StatusCardPanel tripStatusCard;
@@ -157,25 +167,64 @@ public class Main {
         SwingUtilities.invokeLater(() -> new Main().createGUI());
     }
 
+    // Proportional scaling helpers
+    private int s(int basePx) {
+        return Math.max(1, (int) Math.round(basePx * uiScale));
+    }
+
+    private float sf(float basePx) {
+        return (float) (basePx * uiScale);
+    }
+
+    private Font uiFont(int style, int baseSize) {
+        return new Font("SansSerif", style, s(baseSize));
+    }
+
+    private EmptyBorder scaledBorder(int top, int left, int bottom, int right) {
+        return new EmptyBorder(s(top), s(left), s(bottom), s(right));
+    }
+
+    private static GraphicsDevice resolvePrimaryDevice() {
+        GraphicsEnvironment ge = GraphicsEnvironment.getLocalGraphicsEnvironment();
+        GraphicsDevice primary = ge.getDefaultScreenDevice();
+        if (primary != null) {
+            return primary;
+        }
+        GraphicsDevice[] all = ge.getScreenDevices();
+        return all.length > 0 ? all[0] : null;
+    }
+
     private void createGUI() {
         userAvatar = loadDefaultAvatar();
 
-        frame = new JFrame("Wheelchair");
-        frame.setSize(480, 800);
-        frame.setMinimumSize(new Dimension(480, 800));
+        GraphicsDevice primaryDevice = resolvePrimaryDevice();
+        GraphicsConfiguration primaryConfig = primaryDevice != null
+                ? primaryDevice.getDefaultConfiguration()
+                : null;
+        Rectangle screenBounds = primaryConfig != null
+                ? primaryConfig.getBounds()
+                : new Rectangle(0, 0, 720, 1280);
+
+        screenWidth = Math.max(320, screenBounds.width);
+        screenHeight = Math.max(480, screenBounds.height);
+        uiScale = Math.max(0.75, Math.min(screenWidth / BASE_W, screenHeight / BASE_H));
+
+        frame = primaryConfig != null
+                ? new JFrame("Wheelchair", primaryConfig)
+                : new JFrame("Wheelchair");
+        frame.setUndecorated(true);
         frame.setResizable(false);
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        frame.setLocationRelativeTo(null);
+        frame.setBounds(screenBounds);
 
-        BufferedImage appIcon = loadImage("assets/wheelchair-icon.png", "../public/assets/wheelchair-icon.png");
+        BufferedImage appIcon = loadImage(
+                "assets/wheelchair-icon.png",
+                "public/assets/wheelchair-icon.png",
+                "../public/assets/wheelchair-icon.png"
+        );
         if (appIcon != null) {
             frame.setIconImage(appIcon);
         }
-
-        // For Pi fullscreen kiosk mode, uncomment the 3 lines below:
-        // frame.setUndecorated(true);
-        // GraphicsEnvironment.getLocalGraphicsEnvironment()
-        //         .getDefaultScreenDevice().setFullScreenWindow(frame);
 
         JPanel root = new JPanel(new BorderLayout());
         root.setBackground(BG_CANVAS);
@@ -196,19 +245,27 @@ public class Main {
         frame.setContentPane(root);
         frame.setVisible(true);
 
+        // Engage fullscreen kiosk mode on the primary touchscreen with borderless fallback
+        if (primaryDevice != null && primaryDevice.isFullScreenSupported()) {
+            try {
+                primaryDevice.setFullScreenWindow(frame);
+            } catch (Exception ignored) {
+            }
+        }
+        frame.setBounds(screenBounds);
+        frame.setExtendedState(JFrame.MAXIMIZED_BOTH);
+        frame.validate();
+
         showPage(PAGE_HOME);
         refreshTravelUI();
         refreshHomeUI();
-    }
-
-    private static Font uiFont(int style, int size) {
-        return new Font("SansSerif", style, size);
     }
 
     private static Graphics2D smooth(Graphics g0) {
         Graphics2D g = (Graphics2D) g0.create();
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
         return g;
     }
 
@@ -226,7 +283,11 @@ public class Main {
     }
 
     private static BufferedImage loadDefaultAvatar() {
-        return loadImage("assets/person-icon.png", "../public/assets/person-icon.png");
+        return loadImage(
+                "assets/person-icon.png",
+                "public/assets/person-icon.png",
+                "../public/assets/person-icon.png"
+        );
     }
 
     // ============================================================
@@ -238,7 +299,7 @@ public class Main {
         bar.setBackground(SURFACE);
         bar.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(0, 0, 1, 0, BORDER),
-                new EmptyBorder(10, 16, 10, 16)
+                scaledBorder(10, 16, 10, 16)
         ));
 
         JPanel left = new JPanel();
@@ -251,13 +312,13 @@ public class Main {
             }
         });
 
-        headerAvatar = new AvatarView(40);
+        headerAvatar = new AvatarView(s(40));
         headerGreetingLabel = new JLabel("Hi, " + userName);
         headerGreetingLabel.setFont(uiFont(Font.BOLD, 20));
         headerGreetingLabel.setForeground(TEXT_PRIMARY);
 
         left.add(headerAvatar);
-        left.add(Box.createHorizontalStrut(12));
+        left.add(Box.createHorizontalStrut(s(12)));
         left.add(headerGreetingLabel);
 
         headerSettingsBtn = new SettingsIconButton();
@@ -272,7 +333,7 @@ public class Main {
     private JPanel createBottomNav() {
         JPanel nav = new JPanel(new GridLayout(1, 3));
         nav.setBackground(SURFACE);
-        nav.setPreferredSize(new Dimension(480, 68));
+        nav.setPreferredSize(new Dimension(screenWidth, s(68)));
         nav.setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, BORDER));
 
         bottomTabs = new BottomTabButton[]{
@@ -307,17 +368,17 @@ public class Main {
         JPanel page = new JPanel();
         page.setLayout(new BoxLayout(page, BoxLayout.Y_AXIS));
         page.setBackground(BG_CANVAS);
-        page.setBorder(new EmptyBorder(18, 16, 18, 16));
+        page.setBorder(scaledBorder(18, 16, 18, 16));
 
         // 1. Ready to Go?
-        JLabel readyHeading = sectionHeading("Ready to Go?");
-        page.add(readyHeading);
-        page.add(Box.createVerticalStrut(10));
+        page.add(sectionHeading("Ready to Go?"));
+        page.add(Box.createVerticalStrut(s(10)));
 
-        RoundedPanel readyCard = new RoundedPanel(22, SURFACE, BORDER, new BorderLayout(16, 0));
-        readyCard.setBorder(new EmptyBorder(26, 20, 26, 20));
-        readyCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, 164));
-        readyCard.setPreferredSize(new Dimension(448, 164));
+        int readyHeight = s(164);
+        RoundedPanel readyCard = new RoundedPanel(s(22), SURFACE, BORDER, new BorderLayout(s(16), 0));
+        readyCard.setBorder(scaledBorder(26, 20, 26, 20));
+        readyCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, readyHeight));
+        readyCard.setPreferredSize(new Dimension(screenWidth - s(32), readyHeight));
         readyCard.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         readyCard.addMouseListener(new MouseAdapter() {
             @Override public void mouseClicked(MouseEvent e) {
@@ -341,19 +402,19 @@ public class Main {
         homeReadyMeta.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         readyText.add(homeReadyTitle);
-        readyText.add(Box.createVerticalStrut(8));
+        readyText.add(Box.createVerticalStrut(s(8)));
         readyText.add(homeReadyMeta);
         readyText.add(Box.createVerticalGlue());
 
         readyCard.add(readyText, BorderLayout.CENTER);
         readyCard.add(new MapGraphicView(), BorderLayout.EAST);
         page.add(readyCard);
-        page.add(Box.createVerticalStrut(20));
+        page.add(Box.createVerticalStrut(s(20)));
 
         // 2. Compressed Battery Summary
         JPanel batteryHeader = new JPanel(new BorderLayout());
         batteryHeader.setOpaque(false);
-        batteryHeader.setMaximumSize(new Dimension(Integer.MAX_VALUE, 32));
+        batteryHeader.setMaximumSize(new Dimension(Integer.MAX_VALUE, s(32)));
         batteryHeader.setAlignmentX(Component.LEFT_ALIGNMENT);
         batteryHeader.add(sectionSubHeading("Battery Summary"), BorderLayout.WEST);
 
@@ -368,33 +429,35 @@ public class Main {
         batteryHeader.add(seeMoreBtn, BorderLayout.EAST);
 
         page.add(batteryHeader);
-        page.add(Box.createVerticalStrut(10));
+        page.add(Box.createVerticalStrut(s(10)));
 
         int chargePct = (int) Math.round(DEMO_SOC * 100);
         int capAh = (int) Math.round(DEMO_SOC * BATTERY_AH);
         String voltsStr = String.format(Locale.US, "%.1f V", packVolts(chargePct));
         String hrsStr = String.format(Locale.US, "~%.1fh", (DEMO_SOC * BATTERY_AH) / DEMO_AMPS);
 
-        JPanel summaryRow = new JPanel(new GridLayout(1, 2, 12, 0));
+        JPanel summaryRow = new JPanel(new GridLayout(1, 2, s(12), 0));
         summaryRow.setOpaque(false);
-        summaryRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 96));
+        summaryRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, s(96)));
+        summaryRow.setPreferredSize(new Dimension(screenWidth - s(32), s(96)));
         summaryRow.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         summaryRow.add(createCompactMetricCard("Charge", chargePct + "%",
-                capAh + "/" + (int) BATTERY_AH + " Ah · Good", new RingGaugeView(DEMO_SOC, 42)));
+                capAh + "/" + (int) BATTERY_AH + " Ah · Good", new RingGaugeView(DEMO_SOC, s(42))));
         summaryRow.add(createCompactMetricCard("Output", voltsStr,
                 String.format(Locale.US, "%.1f A · %s", DEMO_AMPS, hrsStr), new BoltBadgeView()));
 
         page.add(summaryRow);
-        page.add(Box.createVerticalStrut(20));
+        page.add(Box.createVerticalStrut(s(20)));
 
-        // 3. Emergency Contact (same 20px spacing)
+        // 3. Emergency Contact (uniform 20px spacing)
         page.add(sectionSubHeading("Emergency Contact"));
-        page.add(Box.createVerticalStrut(10));
+        page.add(Box.createVerticalStrut(s(10)));
 
-        RoundedPanel contactCard = new RoundedPanel(18, SURFACE, BORDER, new BorderLayout(12, 0));
-        contactCard.setBorder(new EmptyBorder(14, 16, 14, 16));
-        contactCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, 76));
+        RoundedPanel contactCard = new RoundedPanel(s(18), SURFACE, BORDER, new BorderLayout(s(12), 0));
+        contactCard.setBorder(scaledBorder(14, 16, 14, 16));
+        contactCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, s(76)));
+        contactCard.setPreferredSize(new Dimension(screenWidth - s(32), s(76)));
         contactCard.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         contactCard.addMouseListener(new MouseAdapter() {
             @Override public void mouseClicked(MouseEvent e) {
@@ -415,7 +478,7 @@ public class Main {
         homeContactPhoneLabel.setForeground(TEXT_SECONDARY);
 
         contactText.add(homeContactNameLabel);
-        contactText.add(Box.createVerticalStrut(2));
+        contactText.add(Box.createVerticalStrut(s(2)));
         contactText.add(homeContactPhoneLabel);
 
         JLabel chevron = new JLabel(">");
@@ -431,8 +494,8 @@ public class Main {
     }
 
     private JPanel createCompactMetricCard(String label, String val, String sub, JComponent rightGraphic) {
-        RoundedPanel card = new RoundedPanel(18, SURFACE, BORDER, new BorderLayout(8, 0));
-        card.setBorder(new EmptyBorder(12, 14, 12, 14));
+        RoundedPanel card = new RoundedPanel(s(18), SURFACE, BORDER, new BorderLayout(s(8), 0));
+        card.setBorder(scaledBorder(12, 14, 12, 14));
 
         JPanel info = new JPanel();
         info.setOpaque(false);
@@ -446,15 +509,15 @@ public class Main {
         v.setFont(uiFont(Font.BOLD, 22));
         v.setForeground(TEXT_PRIMARY);
 
-        JLabel s = new JLabel(sub);
-        s.setFont(uiFont(Font.PLAIN, 12));
-        s.setForeground(TEXT_SECONDARY);
+        JLabel sLbl = new JLabel(sub);
+        sLbl.setFont(uiFont(Font.PLAIN, 12));
+        sLbl.setForeground(TEXT_SECONDARY);
 
         info.add(l);
-        info.add(Box.createVerticalStrut(2));
+        info.add(Box.createVerticalStrut(s(2)));
         info.add(v);
-        info.add(Box.createVerticalStrut(2));
-        info.add(s);
+        info.add(Box.createVerticalStrut(s(2)));
+        info.add(sLbl);
 
         card.add(info, BorderLayout.CENTER);
         card.add(rightGraphic, BorderLayout.EAST);
@@ -481,13 +544,13 @@ public class Main {
     // ============================================================
 
     private JPanel createTravelPage() {
-        JPanel page = new JPanel(new BorderLayout(0, 10));
+        JPanel page = new JPanel(new BorderLayout(0, s(12)));
         page.setBackground(BG_CANVAS);
-        page.setBorder(new EmptyBorder(12, 14, 12, 14));
+        page.setBorder(scaledBorder(14, 16, 14, 16));
 
         // 1. Site Location card (6th Floor / Lobby)
-        RoundedPanel siteCard = new RoundedPanel(18, SURFACE, BORDER, new BorderLayout(0, 8));
-        siteCard.setBorder(new EmptyBorder(12, 14, 12, 14));
+        RoundedPanel siteCard = new RoundedPanel(s(18), SURFACE, BORDER, new BorderLayout(0, s(8)));
+        siteCard.setBorder(scaledBorder(12, 14, 12, 14));
 
         JPanel siteHeader = new JPanel(new BorderLayout());
         siteHeader.setOpaque(false);
@@ -500,7 +563,7 @@ public class Main {
         siteHeader.add(siteTitle, BorderLayout.WEST);
         siteHeader.add(travelFloorHint, BorderLayout.EAST);
 
-        JPanel floorGrid = new JPanel(new GridLayout(1, 2, 8, 0));
+        JPanel floorGrid = new JPanel(new GridLayout(1, 2, s(10), 0));
         floorGrid.setOpaque(false);
         for (String floor : FLOORS.keySet()) {
             FloorToggleButton btn = new FloorToggleButton(floor);
@@ -513,28 +576,28 @@ public class Main {
         siteCard.add(floorGrid, BorderLayout.CENTER);
         page.add(siteCard, BorderLayout.NORTH);
 
-        // 2. Center: Where would you like to go? (2x2 grid)
-        JPanel centerWrap = new JPanel(new BorderLayout(0, 8));
+        // 2. Center: Where would you like to go? (2x2 grid expands smoothly)
+        JPanel centerWrap = new JPanel(new BorderLayout(0, s(10)));
         centerWrap.setOpaque(false);
         centerWrap.add(sectionSubHeading("Where would you like to go?"), BorderLayout.NORTH);
 
-        destGridPanel = new JPanel(new GridLayout(2, 2, 10, 10));
+        destGridPanel = new JPanel(new GridLayout(2, 2, s(12), s(12)));
         destGridPanel.setOpaque(false);
         centerWrap.add(destGridPanel, BorderLayout.CENTER);
         page.add(centerWrap, BorderLayout.CENTER);
 
-        // 3. Bottom stack: Status cards + 84px STOP button
+        // 3. Bottom stack: Status cards + scaled STOP button
         JPanel bottomStack = new JPanel();
         bottomStack.setOpaque(false);
         bottomStack.setLayout(new BoxLayout(bottomStack, BoxLayout.Y_AXIS));
 
-        JPanel statusRow = new JPanel(new GridLayout(1, 2, 10, 0));
+        JPanel statusRow = new JPanel(new GridLayout(1, 2, s(10), 0));
         statusRow.setOpaque(false);
-        statusRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 74));
-        statusRow.setPreferredSize(new Dimension(452, 74));
+        statusRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, s(76)));
+        statusRow.setPreferredSize(new Dimension(screenWidth - s(32), s(76)));
 
-        RoundedPanel hereCard = new RoundedPanel(16, SURFACE, BORDER, new BorderLayout());
-        hereCard.setBorder(new EmptyBorder(10, 12, 10, 12));
+        RoundedPanel hereCard = new RoundedPanel(s(16), SURFACE, BORDER, new BorderLayout());
+        hereCard.setBorder(scaledBorder(10, 14, 10, 14));
         JPanel hereInner = new JPanel();
         hereInner.setOpaque(false);
         hereInner.setLayout(new BoxLayout(hereInner, BoxLayout.Y_AXIS));
@@ -546,13 +609,13 @@ public class Main {
         youAreHereValueLabel.setForeground(TEXT_PRIMARY);
         hereInner.add(Box.createVerticalGlue());
         hereInner.add(hereKicker);
-        hereInner.add(Box.createVerticalStrut(2));
+        hereInner.add(Box.createVerticalStrut(s(2)));
         hereInner.add(youAreHereValueLabel);
         hereInner.add(Box.createVerticalGlue());
         hereCard.add(hereInner, BorderLayout.CENTER);
 
         tripStatusCard = new StatusCardPanel();
-        tripStatusCard.setBorder(new EmptyBorder(10, 12, 10, 12));
+        tripStatusCard.setBorder(scaledBorder(10, 14, 10, 14));
         JPanel tripInner = new JPanel();
         tripInner.setOpaque(false);
         tripInner.setLayout(new BoxLayout(tripInner, BoxLayout.Y_AXIS));
@@ -564,9 +627,9 @@ public class Main {
         tripDetailLabel.setFont(uiFont(Font.PLAIN, 12));
         tripInner.add(Box.createVerticalGlue());
         tripInner.add(tripKickerLabel);
-        tripInner.add(Box.createVerticalStrut(2));
+        tripInner.add(Box.createVerticalStrut(s(2)));
         tripInner.add(tripTitleLabel);
-        tripInner.add(Box.createVerticalStrut(1));
+        tripInner.add(Box.createVerticalStrut(s(1)));
         tripInner.add(tripDetailLabel);
         tripInner.add(Box.createVerticalGlue());
         tripStatusCard.add(tripInner, BorderLayout.CENTER);
@@ -580,7 +643,7 @@ public class Main {
 
         statusRow.setAlignmentX(Component.LEFT_ALIGNMENT);
         bottomStack.add(statusRow);
-        bottomStack.add(Box.createVerticalStrut(10));
+        bottomStack.add(Box.createVerticalStrut(s(10)));
         bottomStack.add(stopBtn);
 
         page.add(bottomStack, BorderLayout.SOUTH);
@@ -713,10 +776,10 @@ public class Main {
         JPanel page = new JPanel();
         page.setLayout(new BoxLayout(page, BoxLayout.Y_AXIS));
         page.setBackground(BG_CANVAS);
-        page.setBorder(new EmptyBorder(18, 16, 18, 16));
+        page.setBorder(scaledBorder(18, 16, 18, 16));
 
         page.add(sectionHeading("Battery Information"));
-        page.add(Box.createVerticalStrut(14));
+        page.add(Box.createVerticalStrut(s(14)));
 
         int chargePct = (int) Math.round(DEMO_SOC * 100);
         int capAh = (int) Math.round(DEMO_SOC * BATTERY_AH);
@@ -724,14 +787,14 @@ public class Main {
         String ampsStr = String.format(Locale.US, "%.1f A", DEMO_AMPS);
         String hrsStr = String.format(Locale.US, "~%.1f hrs est. runtime", (DEMO_SOC * BATTERY_AH) / DEMO_AMPS);
 
-        JPanel grid = new JPanel(new GridLayout(2, 2, 14, 14));
+        JPanel grid = new JPanel(new GridLayout(2, 2, s(14), s(14)));
         grid.setOpaque(false);
-        grid.setMaximumSize(new Dimension(Integer.MAX_VALUE, 330));
-        grid.setPreferredSize(new Dimension(448, 330));
+        grid.setMaximumSize(new Dimension(Integer.MAX_VALUE, s(340)));
+        grid.setPreferredSize(new Dimension(screenWidth - s(32), s(340)));
         grid.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         grid.add(createBatteryInfoCard("State of Charge", chargePct + "%", "Good health",
-                new RingGaugeView(DEMO_SOC, 52)));
+                new RingGaugeView(DEMO_SOC, s(52))));
         grid.add(createBatteryInfoCard("Usable Capacity", capAh + " / " + (int) BATTERY_AH + " Ah",
                 "LGECOLFP 50 Ah BMS", null));
         grid.add(createBatteryInfoCard("Pack Voltage", voltsStr, "24V LiFePO4 pack", null));
@@ -743,15 +806,15 @@ public class Main {
     }
 
     private JPanel createBatteryInfoCard(String title, String value, String sub, JComponent accessory) {
-        RoundedPanel card = new RoundedPanel(20, SURFACE, BORDER, new BorderLayout(8, 10));
-        card.setBorder(new EmptyBorder(18, 16, 18, 16));
+        RoundedPanel card = new RoundedPanel(s(20), SURFACE, BORDER, new BorderLayout(s(8), s(10)));
+        card.setBorder(scaledBorder(18, 16, 18, 16));
 
         JLabel titleLbl = new JLabel(title);
         titleLbl.setFont(uiFont(Font.BOLD, 13));
         titleLbl.setForeground(TEXT_MUTED);
         card.add(titleLbl, BorderLayout.NORTH);
 
-        JPanel bottom = new JPanel(new BorderLayout(8, 0));
+        JPanel bottom = new JPanel(new BorderLayout(s(8), 0));
         bottom.setOpaque(false);
 
         JPanel valWrap = new JPanel();
@@ -760,13 +823,13 @@ public class Main {
         JLabel v = new JLabel(value);
         v.setFont(uiFont(Font.BOLD, 26));
         v.setForeground(TEXT_PRIMARY);
-        JLabel s = new JLabel(sub);
-        s.setFont(uiFont(Font.PLAIN, 12));
-        s.setForeground(TEXT_SECONDARY);
+        JLabel sLbl = new JLabel(sub);
+        sLbl.setFont(uiFont(Font.PLAIN, 12));
+        sLbl.setForeground(TEXT_SECONDARY);
         valWrap.add(Box.createVerticalGlue());
         valWrap.add(v);
-        valWrap.add(Box.createVerticalStrut(4));
-        valWrap.add(s);
+        valWrap.add(Box.createVerticalStrut(s(4)));
+        valWrap.add(sLbl);
 
         bottom.add(valWrap, BorderLayout.CENTER);
         if (accessory != null) {
@@ -784,14 +847,14 @@ public class Main {
         JPanel page = new JPanel();
         page.setLayout(new BoxLayout(page, BoxLayout.Y_AXIS));
         page.setBackground(BG_CANVAS);
-        page.setBorder(new EmptyBorder(18, 16, 18, 16));
+        page.setBorder(scaledBorder(18, 16, 18, 16));
 
         page.add(sectionHeading("User Settings"));
-        page.add(Box.createVerticalStrut(14));
+        page.add(Box.createVerticalStrut(s(14)));
 
-        RoundedPanel formCard = new RoundedPanel(22, SURFACE, BORDER, new BorderLayout());
-        formCard.setBorder(new EmptyBorder(20, 18, 20, 18));
-        formCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, 520));
+        RoundedPanel formCard = new RoundedPanel(s(22), SURFACE, BORDER, new BorderLayout());
+        formCard.setBorder(scaledBorder(20, 18, 20, 18));
+        formCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, s(540)));
         formCard.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         JPanel stack = new JPanel();
@@ -799,26 +862,27 @@ public class Main {
         stack.setLayout(new BoxLayout(stack, BoxLayout.Y_AXIS));
 
         // Photo row
-        JPanel photoRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 14, 0));
+        JPanel photoRow = new JPanel(new FlowLayout(FlowLayout.LEFT, s(14), 0));
         photoRow.setOpaque(false);
         photoRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-        settingsAvatarPreview = new AvatarView(54);
+        settingsAvatarPreview = new AvatarView(s(54));
         JButton uploadBtn = new JButton("Upload Image");
         uploadBtn.setFont(uiFont(Font.BOLD, 14));
+        uploadBtn.setPreferredSize(new Dimension(s(150), s(42)));
         uploadBtn.setFocusPainted(false);
         uploadBtn.addActionListener(e -> chooseProfileImage());
         photoRow.add(settingsAvatarPreview);
         photoRow.add(uploadBtn);
 
         stack.add(photoRow);
-        stack.add(Box.createVerticalStrut(16));
+        stack.add(Box.createVerticalStrut(s(16)));
 
         nameField = addFormField(stack, "Name", userName);
         dobField = addFormField(stack, "DOB (YYYY-MM-DD)", userDob);
         ecNameField = addFormField(stack, "Emergency Contact", emergencyName);
         ecPhoneField = addFormField(stack, "Emergency Contact Phone", emergencyPhone);
 
-        JPanel saveRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 0));
+        JPanel saveRow = new JPanel(new FlowLayout(FlowLayout.LEFT, s(12), 0));
         saveRow.setOpaque(false);
         saveRow.setAlignmentX(Component.LEFT_ALIGNMENT);
 
@@ -846,14 +910,14 @@ public class Main {
 
         JTextField field = new JTextField(initialValue);
         field.setFont(uiFont(Font.PLAIN, 15));
-        field.setMaximumSize(new Dimension(Integer.MAX_VALUE, 42));
-        field.setPreferredSize(new Dimension(400, 42));
+        field.setMaximumSize(new Dimension(Integer.MAX_VALUE, s(42)));
+        field.setPreferredSize(new Dimension(screenWidth - s(80), s(42)));
         field.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         parent.add(label);
-        parent.add(Box.createVerticalStrut(4));
+        parent.add(Box.createVerticalStrut(s(4)));
         parent.add(field);
-        parent.add(Box.createVerticalStrut(12));
+        parent.add(Box.createVerticalStrut(s(12)));
         return field;
     }
 
@@ -890,10 +954,10 @@ public class Main {
     }
 
     // ============================================================
-    // HELPERS & CUSTOM SWING COMPONENTS
+    // HELPERS & CUSTOM SWING COMPONENTS (Proportionally Scaled)
     // ============================================================
 
-    private static JLabel sectionHeading(String text) {
+    private JLabel sectionHeading(String text) {
         JLabel l = new JLabel(text);
         l.setFont(uiFont(Font.BOLD, 22));
         l.setForeground(TEXT_PRIMARY);
@@ -901,7 +965,7 @@ public class Main {
         return l;
     }
 
-    private static JLabel sectionSubHeading(String text) {
+    private JLabel sectionSubHeading(String text) {
         JLabel l = new JLabel(text);
         l.setFont(uiFont(Font.BOLD, 18));
         l.setForeground(TEXT_PRIMARY);
@@ -935,7 +999,7 @@ public class Main {
         }
     }
 
-    private static class StatusCardPanel extends JPanel {
+    private class StatusCardPanel extends JPanel {
         private Color fill = SURFACE;
         private Color stroke = BORDER;
 
@@ -953,7 +1017,8 @@ public class Main {
         @Override
         protected void paintComponent(Graphics g0) {
             Graphics2D g = smooth(g0);
-            RoundRectangle2D r = new RoundRectangle2D.Double(0.5, 0.5, getWidth() - 1, getHeight() - 1, 16, 16);
+            int rPx = s(16);
+            RoundRectangle2D r = new RoundRectangle2D.Double(0.5, 0.5, getWidth() - 1, getHeight() - 1, rPx, rPx);
             g.setColor(fill);
             g.fill(r);
             g.setColor(stroke);
@@ -991,14 +1056,14 @@ public class Main {
         }
     }
 
-    private static class SettingsIconButton extends JButton {
+    private class SettingsIconButton extends JButton {
         private boolean active;
 
         SettingsIconButton() {
             setContentAreaFilled(false);
             setBorderPainted(false);
             setFocusPainted(false);
-            setPreferredSize(new Dimension(44, 44));
+            setPreferredSize(new Dimension(s(44), s(44)));
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         }
 
@@ -1010,7 +1075,8 @@ public class Main {
         @Override
         protected void paintComponent(Graphics g0) {
             Graphics2D g = smooth(g0);
-            RoundRectangle2D r = new RoundRectangle2D.Double(0.5, 0.5, getWidth() - 1, getHeight() - 1, 14, 14);
+            double rad = s(14);
+            RoundRectangle2D r = new RoundRectangle2D.Double(0.5, 0.5, getWidth() - 1, getHeight() - 1, rad, rad);
             g.setColor(active ? BRAND_BLUE_SOFT : SURFACE);
             g.fill(r);
             g.setColor(active ? BRAND_BLUE : BORDER);
@@ -1018,18 +1084,20 @@ public class Main {
 
             double cx = getWidth() / 2.0, cy = getHeight() / 2.0;
             g.setColor(active ? BRAND_BLUE : TEXT_SECONDARY);
-            g.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-            g.draw(new Ellipse2D.Double(cx - 4, cy - 4, 8, 8));
+            g.setStroke(new BasicStroke(sf(2f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g.draw(new Ellipse2D.Double(cx - s(4), cy - s(4), s(8), s(8)));
             for (int i = 0; i < 8; i++) {
                 double a = i * Math.PI / 4.0;
-                g.draw(new Line2D.Double(cx + Math.cos(a) * 6.5, cy + Math.sin(a) * 6.5,
-                        cx + Math.cos(a) * 9.5, cy + Math.sin(a) * 9.5));
+                g.draw(new Line2D.Double(
+                        cx + Math.cos(a) * s(6), cy + Math.sin(a) * s(6),
+                        cx + Math.cos(a) * s(9), cy + Math.sin(a) * s(9)
+                ));
             }
             g.dispose();
         }
     }
 
-    private static class BottomTabButton extends JButton {
+    private class BottomTabButton extends JButton {
         static final int ICON_PIN = 0, ICON_HOME = 1, ICON_BATTERY = 2;
         final String page;
         private final String label;
@@ -1056,42 +1124,42 @@ public class Main {
             Graphics2D g = smooth(g0);
             Color fg = active ? BRAND_BLUE : TEXT_MUTED;
             g.setColor(fg);
-            g.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g.setStroke(new BasicStroke(sf(2f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
 
             double cx = getWidth() / 2.0;
-            double cy = 22;
+            double cy = s(22);
             if (iconType == ICON_PIN) {
                 Path2D p = new Path2D.Double();
-                p.moveTo(cx, cy + 9);
-                p.curveTo(cx - 8, cy + 2, cx - 8, cy - 9, cx, cy - 9);
-                p.curveTo(cx + 8, cy - 9, cx + 8, cy + 2, cx, cy + 9);
+                p.moveTo(cx, cy + s(9));
+                p.curveTo(cx - s(8), cy + s(2), cx - s(8), cy - s(9), cx, cy - s(9));
+                p.curveTo(cx + s(8), cy - s(9), cx + s(8), cy + s(2), cx, cy + s(9));
                 g.draw(p);
-                g.draw(new Ellipse2D.Double(cx - 2.5, cy - 4.5, 5, 5));
+                g.draw(new Ellipse2D.Double(cx - s(2), cy - s(4), s(5), s(5)));
             } else if (iconType == ICON_HOME) {
                 Path2D h = new Path2D.Double();
-                h.moveTo(cx, cy - 9);
-                h.lineTo(cx + 9, cy - 1);
-                h.lineTo(cx + 7, cy - 1);
-                h.lineTo(cx + 7, cy + 8);
-                h.lineTo(cx - 7, cy + 8);
-                h.lineTo(cx - 7, cy - 1);
-                h.lineTo(cx - 9, cy - 1);
+                h.moveTo(cx, cy - s(9));
+                h.lineTo(cx + s(9), cy - s(1));
+                h.lineTo(cx + s(7), cy - s(1));
+                h.lineTo(cx + s(7), cy + s(8));
+                h.lineTo(cx - s(7), cy + s(8));
+                h.lineTo(cx - s(7), cy - s(1));
+                h.lineTo(cx - s(9), cy - s(1));
                 h.closePath();
                 g.draw(h);
             } else {
-                g.draw(new RoundRectangle2D.Double(cx - 10, cy - 6, 18, 12, 3, 3));
-                g.fill(new Rectangle2D.Double(cx + 8, cy - 2.5, 2.5, 5));
-                g.fill(new Rectangle2D.Double(cx - 7, cy - 3, 7, 6));
+                g.draw(new RoundRectangle2D.Double(cx - s(10), cy - s(6), s(18), s(12), s(3), s(3)));
+                g.fill(new Rectangle2D.Double(cx + s(8), cy - s(2), s(3), s(5)));
+                g.fill(new Rectangle2D.Double(cx - s(7), cy - s(3), s(7), s(6)));
             }
 
             g.setFont(uiFont(Font.BOLD, 12));
             FontMetrics fm = g.getFontMetrics();
-            g.drawString(label, (getWidth() - fm.stringWidth(label)) / 2, getHeight() - 12);
+            g.drawString(label, (getWidth() - fm.stringWidth(label)) / 2, getHeight() - s(12));
             g.dispose();
         }
     }
 
-    private static class FloorToggleButton extends JButton {
+    private class FloorToggleButton extends JButton {
         private final String text;
         private boolean active;
 
@@ -1100,7 +1168,7 @@ public class Main {
             setContentAreaFilled(false);
             setBorderPainted(false);
             setFocusPainted(false);
-            setPreferredSize(new Dimension(100, 44));
+            setPreferredSize(new Dimension(s(120), s(46)));
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         }
 
@@ -1112,7 +1180,8 @@ public class Main {
         @Override
         protected void paintComponent(Graphics g0) {
             Graphics2D g = smooth(g0);
-            RoundRectangle2D r = new RoundRectangle2D.Double(0.5, 0.5, getWidth() - 1, getHeight() - 1, 12, 12);
+            int rad = s(12);
+            RoundRectangle2D r = new RoundRectangle2D.Double(0.5, 0.5, getWidth() - 1, getHeight() - 1, rad, rad);
             g.setColor(active ? BRAND_BLUE : SURFACE_SUBTLE);
             g.fill(r);
             g.setColor(active ? BRAND_BLUE : BORDER);
@@ -1127,7 +1196,7 @@ public class Main {
         }
     }
 
-    private static class DestinationTile extends JButton {
+    private class DestinationTile extends JButton {
         private final Destination dest;
         private final boolean selected;
         private final boolean here;
@@ -1146,7 +1215,8 @@ public class Main {
         protected void paintComponent(Graphics g0) {
             Graphics2D g = smooth(g0);
             int w = getWidth(), h = getHeight();
-            RoundRectangle2D r = new RoundRectangle2D.Double(0.5, 0.5, w - 1, h - 1, 18, 18);
+            int rad = s(18);
+            RoundRectangle2D r = new RoundRectangle2D.Double(0.5, 0.5, w - 1, h - 1, rad, rad);
 
             Color fill = here ? HEALTH_GREEN_SOFT : selected ? BRAND_BLUE_SOFT : SURFACE;
             Color stroke = here ? HEALTH_GREEN : selected ? BRAND_BLUE : BORDER;
@@ -1160,26 +1230,26 @@ public class Main {
             g.setFont(uiFont(Font.BOLD, 12));
             g.setColor(badgeColor);
             FontMetrics bm = g.getFontMetrics();
-            g.drawString(badge, w - 14 - bm.stringWidth(badge), 24);
+            g.drawString(badge, w - s(16) - bm.stringWidth(badge), s(26));
 
-            g.setFont(uiFont(Font.BOLD, 16));
+            g.setFont(uiFont(Font.BOLD, 17));
             g.setColor(TEXT_PRIMARY);
-            g.drawString(dest.name, 14, h - 28);
+            g.drawString(dest.name, s(16), h - s(32));
 
             g.setFont(uiFont(Font.PLAIN, 12));
             g.setColor(TEXT_MUTED);
-            g.drawString(dest.subtitle, 14, h - 12);
+            g.drawString(dest.subtitle, s(16), h - s(14));
             g.dispose();
         }
     }
 
-    private static class StopButton extends JButton {
+    private class StopButton extends JButton {
         StopButton() {
             setContentAreaFilled(false);
             setBorderPainted(false);
             setFocusPainted(false);
-            setPreferredSize(new Dimension(452, 84));
-            setMaximumSize(new Dimension(Integer.MAX_VALUE, 84));
+            setPreferredSize(new Dimension(screenWidth - s(32), s(84)));
+            setMaximumSize(new Dimension(Integer.MAX_VALUE, s(84)));
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         }
 
@@ -1187,7 +1257,8 @@ public class Main {
         protected void paintComponent(Graphics g0) {
             Graphics2D g = smooth(g0);
             int w = getWidth(), h = getHeight();
-            RoundRectangle2D r = new RoundRectangle2D.Double(0, 0, w - 1, h - 1, 18, 18);
+            int rad = s(18);
+            RoundRectangle2D r = new RoundRectangle2D.Double(0, 0, w - 1, h - 1, rad, rad);
             g.setColor(getModel().isPressed() ? STOP_RED_HOVER : STOP_RED);
             g.fill(r);
 
@@ -1199,7 +1270,7 @@ public class Main {
         }
     }
 
-    private static class PrimaryButton extends JButton {
+    private class PrimaryButton extends JButton {
         private final String label;
 
         PrimaryButton(String label) {
@@ -1207,14 +1278,15 @@ public class Main {
             setContentAreaFilled(false);
             setBorderPainted(false);
             setFocusPainted(false);
-            setPreferredSize(new Dimension(140, 44));
+            setPreferredSize(new Dimension(s(144), s(44)));
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         }
 
         @Override
         protected void paintComponent(Graphics g0) {
             Graphics2D g = smooth(g0);
-            RoundRectangle2D r = new RoundRectangle2D.Double(0, 0, getWidth(), getHeight(), 12, 12);
+            int rad = s(12);
+            RoundRectangle2D r = new RoundRectangle2D.Double(0, 0, getWidth(), getHeight(), rad, rad);
             g.setColor(BRAND_BLUE);
             g.fill(r);
             g.setFont(uiFont(Font.BOLD, 14));
@@ -1226,7 +1298,7 @@ public class Main {
         }
     }
 
-    private static class RingGaugeView extends JComponent {
+    private class RingGaugeView extends JComponent {
         private final double soc;
         private final int size;
 
@@ -1242,9 +1314,9 @@ public class Main {
         @Override
         protected void paintComponent(Graphics g0) {
             Graphics2D g = smooth(g0);
-            double pad = 4;
+            double pad = s(4);
             double d = size - pad * 2;
-            g.setStroke(new BasicStroke(5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g.setStroke(new BasicStroke(sf(5f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
             g.setColor(BORDER);
             g.draw(new Arc2D.Double(pad, pad, d, d, 0, 360, Arc2D.OPEN));
             g.setColor(HEALTH_GREEN);
@@ -1253,9 +1325,9 @@ public class Main {
         }
     }
 
-    private static class BoltBadgeView extends JComponent {
+    private class BoltBadgeView extends JComponent {
         BoltBadgeView() {
-            Dimension d = new Dimension(40, 40);
+            Dimension d = new Dimension(s(40), s(40));
             setPreferredSize(d);
             setMinimumSize(d);
             setMaximumSize(d);
@@ -1264,6 +1336,7 @@ public class Main {
         @Override
         protected void paintComponent(Graphics g0) {
             Graphics2D g = smooth(g0);
+            g.scale(uiScale, uiScale);
             g.setColor(BRAND_BLUE_SOFT);
             g.fill(new RoundRectangle2D.Double(0, 0, 40, 40, 12, 12));
             g.setColor(BRAND_BLUE);
@@ -1280,9 +1353,9 @@ public class Main {
         }
     }
 
-    private static class MapGraphicView extends JComponent {
+    private class MapGraphicView extends JComponent {
         MapGraphicView() {
-            Dimension d = new Dimension(104, 70);
+            Dimension d = new Dimension(s(104), s(70));
             setPreferredSize(d);
             setMinimumSize(d);
             setMaximumSize(d);
@@ -1291,6 +1364,7 @@ public class Main {
         @Override
         protected void paintComponent(Graphics g0) {
             Graphics2D g = smooth(g0);
+            g.scale(uiScale, uiScale);
             Path2D map = new Path2D.Double();
             map.moveTo(6, 16);
             map.lineTo(32, 8);

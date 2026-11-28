@@ -2,7 +2,7 @@
 
 ## Overview
 
-A touchscreen interface developed for an autonomous wheelchair. The application runs locally on a Raspberry Pi 5 and is designed for a 480 × 800 vertical display.
+A touchscreen interface developed for an autonomous wheelchair. The application runs locally on a Raspberry Pi 5 and is designed for a 720 × 1280 vertical portrait display, automatically detecting the primary screen resolution and scaling all UI elements proportionally.
 
 The interface uses Java Swing to minimize consumption while the Raspberry Pi handles autonomous navigation and sensor processing.
 
@@ -106,7 +106,7 @@ Matching commit IDs indicate that the local and remote branches are at the same 
 
 ## Fullscreen Mode
 
-For fullscreen kiosk operation, uncomment the fullscreen configuration lines inside `createGUI()` in `java-swing/Main.java`.
+The application launches automatically in borderless fullscreen kiosk mode (without a title bar or window borders) on the primary touchscreen monitor inside `createGUI()` in `java-swing/Main.java`.
 
 ## Offline Operation
 

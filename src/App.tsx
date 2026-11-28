@@ -23,7 +23,7 @@ function loadProfile(): UserProfile {
     if (!raw) return DEFAULT_USER_PROFILE;
     const parsed = JSON.parse(raw) as Partial<UserProfile>;
     const avatarUrl =
-      !parsed.avatarUrl || parsed.avatarUrl === '/assets/aistudio/person_icon_63940dd9.png'
+      !parsed.avatarUrl || parsed.avatarUrl.includes('person_icon_')
         ? DEFAULT_USER_PROFILE.avatarUrl
         : parsed.avatarUrl;
     return {

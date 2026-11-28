@@ -25,7 +25,7 @@ export const DEFAULT_USER_PROFILE: UserProfile = {
   dob: '',
   emergencyContactName: '',
   emergencyContactPhone: '',
-  avatarUrl: '/assets/aistudio/person_icon_bb95dfd5.png',
+  avatarUrl: '/assets/person-icon.png',
 };
 
 export function roomDoorX(room: Room): number {

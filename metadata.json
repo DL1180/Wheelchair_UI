@@ -1,0 +1,5 @@
+{
+  "name": "Wheelchair Interface",
+  "description": "Touchscreen navigation, system health, and safety interface for the self-guiding wheelchair.",
+  "requestFramePermissions": []
+}

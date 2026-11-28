@@ -1,0 +1,106 @@
+{
+  "project": {
+    "name": "Wheelchair Navigation Interface",
+    "summary": "Touchscreen app for a self-guiding wheelchair in a small, fully indoor space. The rider taps a room on a map; the chair's own software decides the route. The app only sends the destination and shows status.",
+    "language": "Java Swing with FlatLaf (FlatLightLaf)",
+    "target_hardware": "Raspberry Pi with a touchscreen, ROS 2 / Nav2 on the chair, ESP32 over UART",
+    "status": "Demo. Uses a sample map and a simulated trip; ROS is not hooked up yet."
+  },
+  "files": {
+    "Main.java": "Main window, home screen, Health and Settings pages, trip logic, status banner, STOP button, bottom nav, side-menu wiring.",
+    "IndoorMapPanel.java": "Tappable 2D floor map. Normalized 0..1 coordinates, Room records, per-floor data and per-floor memory of the chair's position.",
+    "SideMenuPanel.java": "Sliding white side menu (Home, System Health, Settings, floor list) and the shared icon drawing (HOME, HEALTH, SETTINGS, PIN, LOGO, CLOSE, MENU).",
+    "RosBridgeClient.java": "WebSocket client for rosbridge (ws://localhost:9090) using Gson: subscribes to /amcl_pose, publishes /goal_pose, reconnects every 2 s. Written but not wired into Main.java.",
+    "ESP32Comm.java": "User's own class; never shared. Its status text drives the ESP32 connection dot."
+  },
+  "app_behavior": {
+    "home_screen": [
+      "Location pill at top (Grove 6th Floor) with a pull-down for other areas (Grove Lobby, Exhibition Hall).",
+      "Tappable map with a blue pin for the chair and a red pin for the chosen destination.",
+      "Centered banner: 'Where would you like to go?' with 'You're at <spot>' or 'Tap a room on the map'.",
+      "Red STOP button.",
+      "Bottom bar: Health, Home, Settings."
+    ],
+    "trip_flow": "Tap a room -> NAVIGATING ('Heading to X', 'Waiting...') -> after 5 s demo timer ARRIVED ('You have arrived') -> after 3 s back to IDLE.",
+    "memory": "The app remembers where the chair ended up (per floor) so the next trip starts from there. Tapping the current spot shows 'You're already here'.",
+    "floor_data": "Grove 6th Floor has Elevator, Door 1, Door 2, Elevators, Lab Rooms, Door 3, Bathroom. Grove Lobby and Exhibition Hall are placeholders.",
+    "system_health": "Connection rows with black names and green/red dots. Battery values are demo figures (82% charge, 41 of 50 Ah, ~26.6 V, 2.4 A) assuming 2 x 12 V 50 Ah LiFePO4. Labeled as not live sensor data. Battery is kept off the main rider screen.",
+    "side_menu": "300 px white panel with rounded left corners, scrim that closes on tap, LOCATIONS section with a teal check on the active floor."
+  },
+  "design_decisions": [
+    "Clean, modern, simple, professional look matching the white sidebar the user liked.",
+    "One shared font and palette: navy (22,74,108), green, red, light background, ink text.",
+    "No battery on the rider UI; only on the System Health page.",
+    "No time estimates; the demo just says it is waiting.",
+    "No route line drawn on the map. Sensors and the planner choose the path, so drawing one could contradict what the chair does.",
+    "Version label removed; name shown as 'Wheelchair'.",
+    "Wheelchair outline icon beside the name (the earlier layers logo looked like a different app). A circular navy badge was tried and the user reverted it.",
+    "A decluttering pass (no room borders, no Hallway or 'You are here' labels, plain banner, flat STOP) was applied, then reverted at the user's request. The user's earlier look is the current one."
+  ],
+  "technical_notes": {
+    "gps": "GPS is not suitable indoors. Position will come from AMCL via rosbridge.",
+    "live_data_design": "App sends a goal to Nav2 and displays status. Nav2 handles the route, obstacles, people and re-planning.",
+    "planned_statuses": ["MOVING", "BLOCKED", "FAILED", "ARRIVED", "LINK_LOST"],
+    "safety": "Obstacle stopping, physical e-stop and a link-loss watchdog must live on the chair itself, not in the app.",
+    "stop_button": "Currently calls resetNavigation(). TODO: also send STOP to the ESP32.",
+    "battery_sensing": "The BMS likely has no data output, so real charge would need an ESP32 voltage/current sensor (not verified against the datasheet).",
+    "testing": "Headless render harnesses and a logic test were used with stub FlatLaf and ESP32Comm classes.",
+    "bugs_fixed": [
+      "Stale SideMenuPanel.java on the user's side caused compile errors (MENU not a field, private constants); fixed by replacing the file.",
+      "Trip arrival and spot were not set after the demo walk; fixed.",
+      "'You are here' overlapped room labels at bottom rooms; fixed by placing it above the pin when needed."
+    ]
+  },
+  "mapping_direction": {
+    "decision": "Not using RealSense (camera) mapping from the last presentation because of the difficulties it has had. Using 2D LiDAR with SLAM instead.",
+    "reasons_for_lidar": [
+      "Measures distance directly, so the map is accurate.",
+      "Works in any lighting.",
+      "Produces the flat 2D map Nav2 expects, with less processing on a Raspberry Pi."
+    ],
+    "map_workflow": [
+      "Drive the chair around with LiDAR running so SLAM builds the 2D map.",
+      "Save the map (image plus a small settings file with scale and origin).",
+      "Load the saved map for localization (AMCL) and Nav2 planning.",
+      "Show the same map image in the app with rooms marked.",
+      "Re-map when the layout changes."
+    ],
+    "assumptions_to_confirm": ["slam_toolbox and the standard map saver", "ROS 2 with Nav2 is set up"],
+    "tailscale": "Tailscale was uploaded. Proposed use: private network between laptops and the Pi for SSH, remote checks, copying app versions and map files. Intended use not confirmed."
+  },
+  "next_steps": [
+    "Get LiDAR scans and generate the 2D map; save it.",
+    "Replace the sample map with the team's real map.",
+    "Make maps data-driven: per-area folder with a map image plus JSON (name, image, origin, resolution, rooms with x/y/yaw).",
+    "Add every room as a tappable destination at a measured position.",
+    "Hook RosBridgeClient into Main.java for live position (AMCL).",
+    "Send real goals to Nav2 and add cancel.",
+    "Show live trip status from Nav2.",
+    "Wire STOP to the ESP32.",
+    "Add more floors and areas."
+  ],
+  "open_questions": [
+    "ROS 2 version and whether Nav2 is already set up.",
+    "How the chair drives (ESP32 link, odometry).",
+    "A saved map or floor plan with real dimensions, and destination positions.",
+    "ESP32Comm.java, to confirm its status text matches the connection dot.",
+    "Pi model and LiDAR model.",
+    "Battery count and wiring (2 batteries in series assumed)."
+  ],
+  "presentation_deck": {
+    "type": "Slides artifact (private until shared)",
+    "title": "Wheelchair Navigation: Live Data Flow",
+    "slides": [
+      "What I worked on",
+      "Mapping update: switching to LiDAR for the map",
+      "The app asks. The chair decides. (data flow)",
+      "Connecting with Tailscale",
+      "Next Steps"
+    ],
+    "talking_points": [
+      "The app is the screen. ROS 2 does the thinking, and the ESP32 does the moving.",
+      "Right now the map is a demo; the next step is swapping in our real maps and the app does not change."
+    ],
+    "note": "The deck was built in an earlier session and may no longer be reachable from this one."
+  }
+}

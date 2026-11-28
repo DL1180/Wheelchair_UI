@@ -1,0 +1,95 @@
+{
+  "project": "Self-Guiding Wheelchair Senior Design",
+  "summary_date": "2026-11-23",
+  "purpose": "Record the app requirements, decisions, development setup, and deployment workflow discussed in this conversation.",
+  "demo_scope": {
+    "building_area": "Sixth floor of the engineering building",
+    "planned_coverage": "Small pre-mapped area, potentially only a hallway",
+    "destination_options": ["Elevators", "Bathroom", "Room 1", "Room 2", "Room 3", "Hallway corner"],
+    "destination_count": 6,
+    "photos": "May use actual photographs of school destinations instead of placeholder images",
+    "starting_position": "Undecided: fixed demonstration start or arbitrary position within the mapped hallway"
+  },
+  "app_requirements": {
+    "platform": "Java desktop application running on Raspberry Pi 5 with Ubuntu 24.04",
+    "display": "Pi 7-inch touchscreen, 800x480 resolution; full-screen interface desired",
+    "ui": {
+      "destination_buttons": "Fixed list of predefined destinations, each potentially with a photo",
+      "location_display": "Optional simple location label; no need for constant UI updates",
+      "navigation_status": ["Ready", "Navigating", "Arrived", "Error or warning"],
+      "stop_navigation": "Prominent stop/cancel navigation control; not a substitute for physical emergency stop",
+      "system_status": "Show essential ESP32 connection and safety warnings; battery indicator optional for initial demo"
+    },
+    "explicitly_not_required": [
+      "Dynamic destination suggestions based on current location",
+      "Continuously refreshing destination options",
+      "Live LiDAR map in the user interface",
+      "Displaying raw map coordinates to the user",
+      "Manual route drawing"
+    ]
+  },
+  "navigation_architecture": {
+    "map": "Pre-saved LiDAR-based SLAM map used internally, not displayed in the app",
+    "localization": "ROS2 must maintain the wheelchair's current pose for navigation even if the Java UI does not update continuously",
+    "destinations": "Each fixed destination maps to a saved pose (position and orientation) in the map frame",
+    "goal_flow": [
+      "User taps a destination photo/button",
+      "Java app sends the selected destination to a ROS2 integration layer",
+      "ROS2 localization and navigation plan a route using the saved map",
+      "Navigation commands pass to low-level ESP32 control through the system's command interface",
+      "ESP32 handles motor interface and safety checks; Sabertooth drives motors",
+      "App reports navigation state and arrival"
+    ],
+    "implementation_status": "Architecture/requirements discussed; ROS2-to-Java integration not verified as implemented"
+  },
+  "software": {
+    "development_machine": "Windows laptop, VS Code, Java 21.0.11",
+    "windows_project_path": "C:\\Users\\Diana Lorenzo Reyes\\Documents\\Apps\\.vscode\\Java_Proj\\Wheelchair",
+    "source_files": ["Main.java", "ESP32Comm.java", "IndoorMapPanel.java", "SideMenuPanel.java"],
+    "dependencies": "FlatLaf and possibly other JARs in lib/",
+    "repository": "https://github.com/DL1180/Wheelchair_UI.git",
+    "branch": "main",
+    "windows_compile": "javac -cp \".;lib/*\" *.java",
+    "windows_run": "java -cp \".;lib/*\" Main",
+    "pi_compile": "javac -cp \".:lib/*\" *.java",
+    "pi_run": "java -cp \".:lib/*\" Main",
+    "note": "Running 'java Main' alone failed because FlatLaf was missing from the runtime classpath; the classpath-inclusive command successfully opened the app on Windows."
+  },
+  "raspberry_pi_deployment": {
+    "username": "pi5 (previously discussed; confirm with whoami)",
+    "expected_repo_directory": "/home/pi5/Wheelchair_UI",
+    "launcher_script": "/home/pi5/launch_wheelchair.sh",
+    "desktop_entry": "/home/pi5/.local/share/applications/wheelchair.desktop",
+    "launcher_test": "bash ~/launch_wheelchair.sh successfully opened the app on the Pi",
+    "desktop_entry_example": {
+      "Type": "Application",
+      "Name": "Wheelchair",
+      "Exec": "/bin/bash /home/pi5/launch_wheelchair.sh",
+      "Icon": "/home/pi5/Wheelchair_UI/assets/wheelchair.png",
+      "Terminal": false,
+      "Categories": "Utility;"
+    },
+    "icon": "Suggested square PNG at assets/wheelchair.png; custom icon setup not confirmed complete",
+    "fullscreen": "Suggested JFrame.setUndecorated(true) and JFrame.MAXIMIZED_BOTH before setVisible(true); actual Main.java edits not confirmed",
+    "update_process": {
+      "laptop": ["Edit and save Java files", "git add .", "git commit -m \"Update wheelchair UI\"", "git push origin main"],
+      "pi": ["cd ~/Wheelchair_UI", "git pull origin main", "javac -cp \".:lib/*\" *.java", "Restart app using launcher"],
+      "design_choice": "Do not automatically git pull on every launch; keep launches functional without internet access"
+    }
+  },
+  "communication_and_safety": {
+    "pi_to_esp32": "ESP32Comm.java exists; actual implementation and USB/UART details need inspection",
+    "ros2_integration": "Required to translate selected destination into navigation goal; not confirmed implemented",
+    "safety": "Physical emergency stop and independent low-level safety behavior must not rely on Java UI"
+  },
+  "open_items": [
+    "Decide fixed versus arbitrary initial pose for hallway demo",
+    "Capture and label actual school destination photos",
+    "Create/verify saved SLAM map and destination poses",
+    "Inspect Main.java layout for 800x480 and implement full-screen mode",
+    "Implement and test Java-to-ROS2 goal requests and navigation status",
+    "Inspect ESP32Comm.java and verify real connection and safety status behavior",
+    "Verify desktop launcher and custom icon on Pi",
+    "Test stopping and communication-loss behavior safely before powered movement"
+  ]
+}

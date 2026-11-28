@@ -103,7 +103,8 @@ public class Main {
     private int screenWidth;
     private int screenHeight;
     private Rectangle primaryBounds;
-    private boolean borderlessFullscreen = true;
+    private boolean maximizedMode = true;
+    private boolean initialMaximizeApplied = false;
 
     // Frame & navigation state
     private JFrame frame;
@@ -125,7 +126,8 @@ public class Main {
     private BottomTabButton[] bottomTabs;
 
     // Home widgets
-    private JLabel homeReadyTitle;
+    private RoundedPanel homeReadyCard;
+    private JTextArea homeReadyTitle;
     private JLabel homeReadyMeta;
     private JLabel homeContactNameLabel;
     private JLabel homeContactPhoneLabel;
@@ -289,7 +291,7 @@ public class Main {
 
         frame.setContentPane(root);
 
-        // Allow Escape key to toggle out of (or back into) borderless fullscreen during development
+        // Allow Escape key to toggle between maximized mode and windowed mode during development
         JRootPane rootPane = frame.getRootPane();
         rootPane.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
                 .put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "toggleFullscreen");
@@ -303,9 +305,10 @@ public class Main {
         frame.addWindowListener(new WindowAdapter() {
             @Override
             public void windowOpened(WindowEvent e) {
-                log("Window opened on display: actualBounds=" + frame.getBounds()
-                        + ", undecorated=" + frame.isUndecorated()
+                log("WindowEvent.windowOpened fired: initialBounds=" + frame.getBounds()
+                        + ", extendedState=" + frame.getExtendedState()
                         + ", isVisible=" + frame.isVisible());
+                SwingUtilities.invokeLater(() -> applyInitialMaximize("windowOpened"));
             }
         });
 
@@ -313,42 +316,78 @@ public class Main {
         refreshTravelUI();
         refreshHomeUI();
 
+        // Map a standard decorated window cleanly onto the primary display first
+        // so Wayland/XWayland renders it reliably before maximizing.
+        frame.setUndecorated(false);
+        frame.setResizable(true);
+        Rectangle initialBounds = computeWindowedBounds(0.92);
+        frame.setBounds(initialBounds);
+        log("Opening initial window on primary display before maximize: bounds=" + initialBounds);
+        frame.validate();
+        frame.setVisible(true);
+        frame.toFront();
+        frame.requestFocusInWindow();
+        log("Initial frame shown: isVisible=" + frame.isVisible()
+                + ", isDisplayable=" + frame.isDisplayable()
+                + ", bounds=" + frame.getBounds());
+
+        // Fallback timer in case windowOpened does not trigger maximization on a WM
+        javax.swing.Timer maximizeFallbackTimer = new javax.swing.Timer(150, e -> applyInitialMaximize("fallbackTimer"));
+        maximizeFallbackTimer.setRepeats(false);
+        maximizeFallbackTimer.start();
+    }
+
+    private Rectangle computeWindowedBounds(double scaleFactor) {
+        int winW = Math.max(1, (int) Math.round(primaryBounds.width * scaleFactor));
+        int winH = Math.max(1, (int) Math.round(primaryBounds.height * scaleFactor));
+        int winX = primaryBounds.x + (primaryBounds.width - winW) / 2;
+        int winY = primaryBounds.y + (primaryBounds.height - winH) / 2;
+        return new Rectangle(winX, winY, winW, winH);
+    }
+
+    private void applyInitialMaximize(String source) {
+        if (initialMaximizeApplied) {
+            return;
+        }
+        initialMaximizeApplied = true;
+        log("Applying initial maximized state from " + source + "...");
         applyWindowMode(true);
     }
 
-    private void applyWindowMode(boolean fullscreen) {
-        borderlessFullscreen = fullscreen;
-        if (frame.isDisplayable()) {
-            log("Disposing frame to toggle undecorated=" + fullscreen);
-            frame.dispose();
-        }
+    private void applyWindowMode(boolean maximize) {
+        maximizedMode = maximize;
+        boolean maxSupported = Toolkit.getDefaultToolkit().isFrameStateSupported(JFrame.MAXIMIZED_BOTH);
+        log("applyWindowMode(maximize=" + maximize + "), MAXIMIZED_BOTH supported=" + maxSupported);
 
-        frame.setUndecorated(fullscreen);
-        if (fullscreen) {
-            frame.setBounds(primaryBounds);
-            log("Applying borderless fullscreen window: bounds=" + primaryBounds);
+        if (maximize) {
+            if (maxSupported) {
+                frame.setExtendedState(frame.getExtendedState() | JFrame.MAXIMIZED_BOTH);
+            } else {
+                frame.setExtendedState(JFrame.NORMAL);
+                frame.setBounds(primaryBounds);
+            }
         } else {
-            int winW = Math.max(1, (int) Math.round(primaryBounds.width * 0.90));
-            int winH = Math.max(1, (int) Math.round(primaryBounds.height * 0.90));
-            int winX = primaryBounds.x + (primaryBounds.width - winW) / 2;
-            int winY = primaryBounds.y + (primaryBounds.height - winH) / 2;
-            Rectangle windowedBounds = new Rectangle(winX, winY, winW, winH);
+            frame.setExtendedState(JFrame.NORMAL);
+            Rectangle windowedBounds = computeWindowedBounds(0.88);
             frame.setBounds(windowedBounds);
-            log("Applying windowed development mode: bounds=" + windowedBounds);
+            log("Switched to windowed mode: bounds=" + windowedBounds);
         }
 
         frame.validate();
         frame.setVisible(true);
         frame.toFront();
         frame.requestFocusInWindow();
-        log("Frame visibility updated: isVisible=" + frame.isVisible()
-                + ", isDisplayable=" + frame.isDisplayable()
+        Toolkit.getDefaultToolkit().sync();
+
+        log("Window state updated: maximized=" + maximizedMode
+                + ", extendedState=" + frame.getExtendedState()
+                + ", isVisible=" + frame.isVisible()
                 + ", bounds=" + frame.getBounds());
     }
 
     private void toggleFullscreenMode() {
-        log("Escape key pressed: switching fullscreen " + borderlessFullscreen + " -> " + !borderlessFullscreen);
-        applyWindowMode(!borderlessFullscreen);
+        log("Escape key pressed: toggling maximized mode " + maximizedMode + " -> " + !maximizedMode);
+        applyWindowMode(!maximizedMode);
     }
 
     private static Graphics2D smooth(Graphics g0) {
@@ -465,40 +504,49 @@ public class Main {
         page.add(Box.createVerticalStrut(s(10)));
 
         int readyHeight = s(164);
-        RoundedPanel readyCard = new RoundedPanel(s(22), SURFACE, BORDER, new BorderLayout(s(16), 0));
-        readyCard.setBorder(scaledBorder(26, 20, 26, 20));
-        readyCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, readyHeight));
-        readyCard.setPreferredSize(new Dimension(screenWidth - s(32), readyHeight));
-        readyCard.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        readyCard.addMouseListener(new MouseAdapter() {
+        homeReadyCard = new RoundedPanel(s(22), SURFACE, BORDER, new BorderLayout(s(14), 0));
+        homeReadyCard.setBorder(scaledBorder(22, 20, 22, 18));
+        homeReadyCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, readyHeight));
+        homeReadyCard.setPreferredSize(new Dimension(screenWidth - s(32), readyHeight));
+        homeReadyCard.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        MouseAdapter openTravelListener = new MouseAdapter() {
             @Override public void mouseClicked(MouseEvent e) {
                 showPage(PAGE_TRAVEL);
             }
-        });
+        };
+        homeReadyCard.addMouseListener(openTravelListener);
 
-        JPanel readyText = new JPanel();
-        readyText.setOpaque(false);
-        readyText.setLayout(new BoxLayout(readyText, BoxLayout.Y_AXIS));
-        readyText.add(Box.createVerticalGlue());
-
-        homeReadyTitle = new JLabel("Tap to choose a destination");
-        homeReadyTitle.setFont(uiFont(Font.BOLD, 21));
+        homeReadyTitle = new JTextArea("Tap to choose a destination");
+        homeReadyTitle.setFont(uiFont(Font.BOLD, 19));
         homeReadyTitle.setForeground(TEXT_PRIMARY);
-        homeReadyTitle.setAlignmentX(Component.LEFT_ALIGNMENT);
+        homeReadyTitle.setLineWrap(true);
+        homeReadyTitle.setWrapStyleWord(true);
+        homeReadyTitle.setEditable(false);
+        homeReadyTitle.setFocusable(false);
+        homeReadyTitle.setOpaque(false);
+        homeReadyTitle.setBorder(null);
+        homeReadyTitle.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        homeReadyTitle.addMouseListener(openTravelListener);
 
         homeReadyMeta = new JLabel(currentFloor + " · Hallway");
         homeReadyMeta.setFont(uiFont(Font.PLAIN, 14));
         homeReadyMeta.setForeground(TEXT_SECONDARY);
-        homeReadyMeta.setAlignmentX(Component.LEFT_ALIGNMENT);
+        homeReadyMeta.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        homeReadyMeta.addMouseListener(openTravelListener);
 
-        readyText.add(homeReadyTitle);
-        readyText.add(Box.createVerticalStrut(s(8)));
-        readyText.add(homeReadyMeta);
-        readyText.add(Box.createVerticalGlue());
+        JPanel readyText = new JPanel(new BorderLayout(0, s(8)));
+        readyText.setOpaque(false);
+        readyText.setBorder(scaledBorder(16, 0, 12, 0));
+        readyText.add(homeReadyTitle, BorderLayout.CENTER);
+        readyText.add(homeReadyMeta, BorderLayout.SOUTH);
+        readyText.addMouseListener(openTravelListener);
 
-        readyCard.add(readyText, BorderLayout.CENTER);
-        readyCard.add(new MapGraphicView(), BorderLayout.EAST);
-        page.add(readyCard);
+        MapGraphicView mapGraphic = new MapGraphicView();
+        mapGraphic.addMouseListener(openTravelListener);
+
+        homeReadyCard.add(readyText, BorderLayout.CENTER);
+        homeReadyCard.add(mapGraphic, BorderLayout.EAST);
+        page.add(homeReadyCard);
         page.add(Box.createVerticalStrut(s(20)));
 
         // 2. Compressed Battery Summary
@@ -622,6 +670,10 @@ public class Main {
                 ? "Navigating to " + selectedDest
                 : "Tap to choose a destination");
         homeReadyMeta.setText(currentFloor + " · " + locSummary);
+        if (homeReadyCard != null) {
+            homeReadyCard.revalidate();
+            homeReadyCard.repaint();
+        }
 
         String ecN = emergencyName.trim();
         String ecP = emergencyPhone.trim();
@@ -944,7 +996,7 @@ public class Main {
 
         RoundedPanel formCard = new RoundedPanel(s(22), SURFACE, BORDER, new BorderLayout());
         formCard.setBorder(scaledBorder(20, 18, 20, 18));
-        formCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, s(540)));
+        formCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, s(500)));
         formCard.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         JPanel stack = new JPanel();

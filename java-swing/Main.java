@@ -55,26 +55,44 @@ public class Main {
     private static class Destination {
         final String name;
         final String subtitle;
+        final String kind;
+        final String imageKey;
+        final BufferedImage image;
 
-        Destination(String name, String subtitle) {
+        Destination(String name, String subtitle, String kind, String imageKey) {
             this.name = name;
             this.subtitle = subtitle;
+            this.kind = kind;
+            this.imageKey = imageKey;
+            this.image = loadDestinationImage(imageKey);
         }
+    }
+
+    private static BufferedImage loadDestinationImage(String key) {
+        return loadImage(
+                "assets/" + key + ".png",
+                "assets/" + key + ".jpg",
+                "assets/" + key + ".jpeg",
+                "public/assets/" + key + ".png",
+                "public/assets/" + key + ".jpg",
+                "../public/assets/" + key + ".png",
+                "../public/assets/" + key + ".jpg"
+        );
     }
 
     private static final Map<String, List<Destination>> FLOORS = new LinkedHashMap<>();
     static {
         FLOORS.put("6th Floor", List.of(
-                new Destination("Elevators", "Main Lift Bank"),
-                new Destination("Bathroom", "Accessible Restroom"),
-                new Destination("Lab Rooms", "Engineering Labs"),
-                new Destination("Door 1", "North Corridor")
+                new Destination("Elevators", "Main Lift Bank", "elevator", "elevators"),
+                new Destination("Bathroom", "Accessible Restroom", "bathroom", "bathroom"),
+                new Destination("Lab Rooms", "Engineering Labs", "lab", "lab-rooms"),
+                new Destination("Door 1", "North Corridor", "door", "door-1")
         ));
         FLOORS.put("Lobby", List.of(
-                new Destination("Elevators", "Ground Access"),
-                new Destination("Front Desk", "Reception & Check-In"),
-                new Destination("Restrooms", "Accessible Facilities"),
-                new Destination("Entrance", "Main Building Exit")
+                new Destination("Elevators", "Ground Access", "elevator", "elevators"),
+                new Destination("Front Desk", "Reception & Check-In", "desk", "front-desk"),
+                new Destination("Restrooms", "Accessible Facilities", "bathroom", "restrooms"),
+                new Destination("Entrance", "Main Building Exit", "entrance", "entrance")
         ));
     }
 
@@ -926,10 +944,7 @@ public class Main {
         photoRow.setOpaque(false);
         photoRow.setAlignmentX(Component.LEFT_ALIGNMENT);
         settingsAvatarPreview = new AvatarView(s(54));
-        JButton uploadBtn = new JButton("Upload Image");
-        uploadBtn.setFont(uiFont(Font.BOLD, 14));
-        uploadBtn.setPreferredSize(new Dimension(s(150), s(42)));
-        uploadBtn.setFocusPainted(false);
+        SecondaryButton uploadBtn = new SecondaryButton("Choose Photo");
         uploadBtn.addActionListener(e -> chooseProfileImage());
         photoRow.add(settingsAvatarPreview);
         photoRow.add(uploadBtn);
@@ -970,6 +985,12 @@ public class Main {
 
         JTextField field = new JTextField(initialValue);
         field.setFont(uiFont(Font.PLAIN, 15));
+        field.setBackground(SURFACE);
+        field.setForeground(TEXT_PRIMARY);
+        field.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(BORDER, 1),
+                scaledBorder(6, 12, 6, 12)
+        ));
         field.setMaximumSize(new Dimension(Integer.MAX_VALUE, s(42)));
         field.setPreferredSize(new Dimension(screenWidth - s(80), s(42)));
         field.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -982,11 +1003,32 @@ public class Main {
     }
 
     private void chooseProfileImage() {
-        JFileChooser chooser = new JFileChooser();
-        chooser.setFileFilter(new FileNameExtensionFilter("Images", "png", "jpg", "jpeg"));
-        if (chooser.showOpenDialog(frame) == JFileChooser.APPROVE_OPTION) {
+        File selectedFile = null;
+        try {
+            // Native OS file dialog (modern GTK picker on Ubuntu)
+            FileDialog fd = new FileDialog(frame, "Choose Profile Photo", FileDialog.LOAD);
+            fd.setFilenameFilter((dir, name) -> {
+                String lower = name.toLowerCase(Locale.US);
+                return lower.endsWith(".png") || lower.endsWith(".jpg")
+                        || lower.endsWith(".jpeg") || lower.endsWith(".webp");
+            });
+            fd.setVisible(true);
+            String dir = fd.getDirectory();
+            String file = fd.getFile();
+            if (dir != null && file != null) {
+                selectedFile = new File(dir, file);
+            }
+        } catch (Exception ex) {
+            JFileChooser chooser = new JFileChooser();
+            chooser.setFileFilter(new FileNameExtensionFilter("Images", "png", "jpg", "jpeg"));
+            if (chooser.showOpenDialog(frame) == JFileChooser.APPROVE_OPTION) {
+                selectedFile = chooser.getSelectedFile();
+            }
+        }
+
+        if (selectedFile != null) {
             try {
-                BufferedImage img = ImageIO.read(chooser.getSelectedFile());
+                BufferedImage img = ImageIO.read(selectedFile);
                 if (img != null) {
                     userAvatar = img;
                     headerAvatar.repaint();
@@ -1138,15 +1180,37 @@ public class Main {
 
             double cx = getWidth() / 2.0, cy = getHeight() / 2.0;
             g.setColor(active ? BRAND_BLUE : TEXT_SECONDARY);
-            g.setStroke(new BasicStroke(sf(2f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-            g.draw(new Ellipse2D.Double(cx - s(4), cy - s(4), s(8), s(8)));
-            for (int i = 0; i < 8; i++) {
-                double a = i * Math.PI / 4.0;
-                g.draw(new Line2D.Double(
-                        cx + Math.cos(a) * s(6), cy + Math.sin(a) * s(6),
-                        cx + Math.cos(a) * s(9), cy + Math.sin(a) * s(9)
-                ));
+            g.setStroke(new BasicStroke(sf(1.8f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+
+            // Continuous 8-tooth cog gear outline (replaces radial sun rays)
+            int teeth = 8;
+            double step = (Math.PI * 2.0) / teeth;
+            double rOuter = sf(9.5f);
+            double rInner = sf(6.8f);
+            double rHole = sf(3.1f);
+            Path2D gear = new Path2D.Double();
+            for (int i = 0; i < teeth; i++) {
+                double base = i * step;
+                double a0 = base - step * 0.25;
+                double a1 = base - step * 0.14;
+                double a2 = base + step * 0.14;
+                double a3 = base + step * 0.25;
+                double x0 = cx + Math.cos(a0) * rInner, y0 = cy + Math.sin(a0) * rInner;
+                double x1 = cx + Math.cos(a1) * rOuter, y1 = cy + Math.sin(a1) * rOuter;
+                double x2 = cx + Math.cos(a2) * rOuter, y2 = cy + Math.sin(a2) * rOuter;
+                double x3 = cx + Math.cos(a3) * rInner, y3 = cy + Math.sin(a3) * rInner;
+                if (i == 0) {
+                    gear.moveTo(x0, y0);
+                } else {
+                    gear.lineTo(x0, y0);
+                }
+                gear.lineTo(x1, y1);
+                gear.lineTo(x2, y2);
+                gear.lineTo(x3, y3);
             }
+            gear.closePath();
+            g.draw(gear);
+            g.draw(new Ellipse2D.Double(cx - rHole, cy - rHole, rHole * 2.0, rHole * 2.0));
             g.dispose();
         }
     }
@@ -1284,12 +1348,116 @@ public class Main {
             g.setFont(uiFont(Font.BOLD, 12));
             g.setColor(badgeColor);
             FontMetrics bm = g.getFontMetrics();
-            g.drawString(badge, w - s(16) - bm.stringWidth(badge), s(26));
+            g.drawString(badge, w - s(16) - bm.stringWidth(badge), s(24));
 
-            g.setFont(uiFont(Font.BOLD, 17));
+            // Large centered placeholder / photo area with generous whitespace margins
+            int padX = s(28);
+            int topY = s(38);
+            int bottomReserved = s(56);
+            int maxBoxH = Math.max(s(48), h - topY - bottomReserved);
+            int boxW = Math.max(s(64), w - padX * 2);
+            int boxH = Math.min(maxBoxH, (int) Math.round(boxW * 0.72));
+            int boxX = (w - boxW) / 2;
+            int boxY = topY + (maxBoxH - boxH) / 2;
+            int imgRad = s(14);
+
+            Shape oldClip = g.getClip();
+            RoundRectangle2D imgBox = new RoundRectangle2D.Double(boxX, boxY, boxW, boxH, imgRad, imgRad);
+            Color boxFill = here ? new Color(209, 250, 229) : selected ? new Color(224, 231, 255) : SURFACE_SUBTLE;
+            Color boxStroke = here ? HEALTH_GREEN : selected ? BRAND_BLUE : BORDER;
+            g.setColor(boxFill);
+            g.fill(imgBox);
+
+            if (dest.image != null) {
+                g.setClip(imgBox);
+                int iw = dest.image.getWidth();
+                int ih = dest.image.getHeight();
+                double scale = Math.max((double) boxW / iw, (double) boxH / ih);
+                int dw = (int) Math.round(iw * scale);
+                int dh = (int) Math.round(ih * scale);
+                int dx = boxX + (boxW - dw) / 2;
+                int dy = boxY + (boxH - dh) / 2;
+                g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+                g.drawImage(dest.image, dx, dy, dw, dh, null);
+                g.setClip(oldClip);
+            } else {
+                drawPlaceholderIcon(g, dest.kind, boxX + boxW / 2.0, boxY + boxH / 2.0,
+                        Math.min(boxW, boxH) * 0.42,
+                        here ? HEALTH_GREEN_TEXT : BRAND_BLUE);
+            }
+
+            g.setColor(boxStroke);
+            g.setStroke(new BasicStroke(sf(1.2f)));
+            g.draw(imgBox);
+
+            // Centered destination name with generous bottom whitespace
+            g.setFont(uiFont(Font.BOLD, 16));
             g.setColor(TEXT_PRIMARY);
-            g.drawString(dest.name, s(16), h - s(18));
+            FontMetrics nm = g.getFontMetrics();
+            g.drawString(dest.name, (w - nm.stringWidth(dest.name)) / 2, h - s(24));
             g.dispose();
+        }
+
+        private void drawPlaceholderIcon(Graphics2D g, String kind, double cx, double cy, double sz, Color color) {
+            double r = sz / 2.0;
+            g.setColor(color);
+            g.setStroke(new BasicStroke(sf(2.4f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+
+            switch (kind) {
+                case "elevator": {
+                    // Up / down arrows inside lift frame
+                    g.draw(new RoundRectangle2D.Double(cx - r * 0.85, cy - r * 0.85, r * 1.7, r * 1.7, r * 0.35, r * 0.35));
+                    // Up arrow (left)
+                    double lx = cx - r * 0.32;
+                    g.draw(new Line2D.Double(lx, cy + r * 0.38, lx, cy - r * 0.38));
+                    g.draw(new Line2D.Double(lx - r * 0.22, cy - r * 0.14, lx, cy - r * 0.38));
+                    g.draw(new Line2D.Double(lx + r * 0.22, cy - r * 0.14, lx, cy - r * 0.38));
+                    // Down arrow (right)
+                    double rx = cx + r * 0.32;
+                    g.draw(new Line2D.Double(rx, cy - r * 0.38, rx, cy + r * 0.38));
+                    g.draw(new Line2D.Double(rx - r * 0.22, cy + r * 0.14, rx, cy + r * 0.38));
+                    g.draw(new Line2D.Double(rx + r * 0.22, cy + r * 0.14, rx, cy + r * 0.38));
+                    break;
+                }
+                case "bathroom": {
+                    // Accessible / restroom emblem
+                    g.draw(new RoundRectangle2D.Double(cx - r * 0.85, cy - r * 0.85, r * 1.7, r * 1.7, r * 0.35, r * 0.35));
+                    g.fill(new Ellipse2D.Double(cx - r * 0.18, cy - r * 0.56, r * 0.36, r * 0.36));
+                    g.draw(new Line2D.Double(cx, cy - r * 0.14, cx, cy + r * 0.28));
+                    g.draw(new Line2D.Double(cx - r * 0.32, cy + r * 0.05, cx + r * 0.32, cy + r * 0.05));
+                    g.draw(new Line2D.Double(cx, cy + r * 0.28, cx - r * 0.24, cy + r * 0.58));
+                    g.draw(new Line2D.Double(cx, cy + r * 0.28, cx + r * 0.24, cy + r * 0.58));
+                    break;
+                }
+                case "lab": {
+                    // Erlenmeyer flask
+                    Path2D flask = new Path2D.Double();
+                    flask.moveTo(cx - r * 0.25, cy - r * 0.72);
+                    flask.lineTo(cx + r * 0.25, cy - r * 0.72);
+                    flask.moveTo(cx - r * 0.18, cy - r * 0.72);
+                    flask.lineTo(cx - r * 0.18, cy - r * 0.22);
+                    flask.lineTo(cx - r * 0.72, cy + r * 0.65);
+                    flask.lineTo(cx + r * 0.72, cy + r * 0.65);
+                    flask.lineTo(cx + r * 0.18, cy - r * 0.22);
+                    flask.lineTo(cx + r * 0.18, cy - r * 0.72);
+                    g.draw(flask);
+                    g.draw(new Line2D.Double(cx - r * 0.45, cy + r * 0.28, cx + r * 0.45, cy + r * 0.28));
+                    break;
+                }
+                case "desk": {
+                    // Reception / info desk
+                    g.draw(new Ellipse2D.Double(cx - r * 0.80, cy - r * 0.80, r * 1.6, r * 1.6));
+                    g.fill(new Ellipse2D.Double(cx - r * 0.08, cy - r * 0.45, r * 0.16, r * 0.16));
+                    g.draw(new Line2D.Double(cx, cy - r * 0.12, cx, cy + r * 0.42));
+                    break;
+                }
+                default: {
+                    // Door / entrance
+                    g.draw(new RoundRectangle2D.Double(cx - r * 0.55, cy - r * 0.82, r * 1.1, r * 1.64, r * 0.18, r * 0.18));
+                    g.fill(new Ellipse2D.Double(cx + r * 0.22, cy - r * 0.06, r * 0.16, r * 0.16));
+                    break;
+                }
+            }
         }
     }
 
@@ -1316,6 +1484,56 @@ public class Main {
             g.setColor(Color.WHITE);
             FontMetrics fm = g.getFontMetrics();
             g.drawString("STOP", (w - fm.stringWidth("STOP")) / 2, (h - fm.getHeight()) / 2 + fm.getAscent());
+            g.dispose();
+        }
+    }
+
+    private class SecondaryButton extends JButton {
+        private final String label;
+
+        SecondaryButton(String label) {
+            this.label = label;
+            setContentAreaFilled(false);
+            setBorderPainted(false);
+            setFocusPainted(false);
+            setPreferredSize(new Dimension(s(176), s(44)));
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        }
+
+        @Override
+        protected void paintComponent(Graphics g0) {
+            Graphics2D g = smooth(g0);
+            int w = getWidth(), h = getHeight();
+            int rad = s(12);
+            RoundRectangle2D r = new RoundRectangle2D.Double(0.5, 0.5, w - 1, h - 1, rad, rad);
+            g.setColor(getModel().isPressed() ? new Color(219, 228, 255) : BRAND_BLUE_SOFT);
+            g.fill(r);
+            g.setColor(BRAND_BLUE);
+            g.setStroke(new BasicStroke(sf(1.2f)));
+            g.draw(r);
+
+            g.setFont(uiFont(Font.BOLD, 14));
+            FontMetrics fm = g.getFontMetrics();
+            int iconW = s(14);
+            int gap = s(8);
+            int totalW = iconW + gap + fm.stringWidth(label);
+            int startX = (w - totalW) / 2;
+
+            // Small upload tray icon centered alongside text
+            double ix = startX + iconW / 2.0;
+            double iy = h / 2.0;
+            g.setStroke(new BasicStroke(sf(1.8f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g.draw(new Line2D.Double(ix, iy + s(2), ix, iy - s(6)));
+            g.draw(new Line2D.Double(ix - s(4), iy - s(2), ix, iy - s(6)));
+            g.draw(new Line2D.Double(ix + s(4), iy - s(2), ix, iy - s(6)));
+            Path2D tray = new Path2D.Double();
+            tray.moveTo(ix - s(6), iy + s(2));
+            tray.lineTo(ix - s(6), iy + s(6));
+            tray.lineTo(ix + s(6), iy + s(6));
+            tray.lineTo(ix + s(6), iy + s(2));
+            g.draw(tray);
+
+            g.drawString(label, startX + iconW + gap, (h - fm.getHeight()) / 2 + fm.getAscent());
             g.dispose();
         }
     }

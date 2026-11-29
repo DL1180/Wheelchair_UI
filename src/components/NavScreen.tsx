@@ -30,21 +30,21 @@ interface NavScreenProps {
 function getRoomIcon(kind: Room['kind']) {
   switch (kind) {
     case 'elevator':
-      return <ArrowUpDown size={20} />;
+      return <ArrowUpDown size={32} />;
     case 'bathroom':
-      return <Bath size={20} />;
+      return <Bath size={32} />;
     case 'lab':
-      return <FlaskConical size={20} />;
+      return <FlaskConical size={32} />;
     case 'cafe':
-      return <Coffee size={20} />;
+      return <Coffee size={32} />;
     case 'desk':
-      return <Info size={20} />;
+      return <Info size={32} />;
     case 'exhibit':
-      return <Compass size={20} />;
+      return <Compass size={32} />;
     case 'door':
     case 'entrance':
     default:
-      return <DoorOpen size={20} />;
+      return <DoorOpen size={32} />;
   }
 }
 
@@ -108,25 +108,20 @@ export const NavScreen: React.FC<NavScreenProps> = ({
                 className={`dest-tile${isSelected ? ' selected' : ''}${isHere ? ' here' : ''}`}
                 onClick={() => onSelectRoom(room)}
               >
-                <div className="dest-tile-top">
-                  <div className="dest-icon-box">{getRoomIcon(room.kind)}</div>
-                  <span
-                    style={{
-                      fontSize: 12,
-                      fontWeight: 600,
-                      color: isHere
-                        ? '#047857'
-                        : isSelected
-                        ? '#4B6BFF'
-                        : 'var(--text-muted)',
-                    }}
-                  >
-                    {isHere ? 'Here' : isSelected ? 'Selected' : 'Go'}
-                  </span>
-                </div>
-                <div>
-                  <div className="dest-tile-name">{room.name}</div>
-                </div>
+                <span
+                  className="dest-tile-badge"
+                  style={{
+                    color: isHere
+                      ? '#047857'
+                      : isSelected
+                      ? '#4B6BFF'
+                      : 'var(--text-muted)',
+                  }}
+                >
+                  {isHere ? 'Here' : isSelected ? 'Selected' : 'Go'}
+                </span>
+                <div className="dest-icon-box">{getRoomIcon(room.kind)}</div>
+                <div className="dest-tile-name">{room.name}</div>
               </button>
             );
           })}

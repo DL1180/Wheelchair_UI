@@ -143,11 +143,6 @@ public class Main {
     private JLabel travelFloorHint;
     private final Map<String, FloorToggleButton> floorButtons = new LinkedHashMap<>();
     private JPanel destGridPanel;
-    private JLabel youAreHereValueLabel;
-    private StatusCardPanel tripStatusCard;
-    private JLabel tripKickerLabel;
-    private JLabel tripTitleLabel;
-    private JLabel tripDetailLabel;
 
     // Settings widgets
     private AvatarView settingsAvatarPreview;
@@ -728,63 +723,22 @@ public class Main {
         centerWrap.add(destGridPanel, BorderLayout.CENTER);
         page.add(centerWrap, BorderLayout.CENTER);
 
-        // 3. Bottom stack: Status cards + scaled STOP button
+        // 3. Bottom stack: Open whitespace spacer + scaled STOP button
         JPanel bottomStack = new JPanel();
         bottomStack.setOpaque(false);
         bottomStack.setLayout(new BoxLayout(bottomStack, BoxLayout.Y_AXIS));
 
-        JPanel statusRow = new JPanel(new GridLayout(1, 2, s(10), 0));
-        statusRow.setOpaque(false);
-        statusRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, s(76)));
-        statusRow.setPreferredSize(new Dimension(screenWidth - s(32), s(76)));
-
-        RoundedPanel hereCard = new RoundedPanel(s(16), SURFACE, BORDER, new BorderLayout());
-        hereCard.setBorder(scaledBorder(10, 14, 10, 14));
-        JPanel hereInner = new JPanel();
-        hereInner.setOpaque(false);
-        hereInner.setLayout(new BoxLayout(hereInner, BoxLayout.Y_AXIS));
-        JLabel hereKicker = new JLabel("You are here");
-        hereKicker.setFont(uiFont(Font.BOLD, 11));
-        hereKicker.setForeground(TEXT_MUTED);
-        youAreHereValueLabel = new JLabel("Hallway");
-        youAreHereValueLabel.setFont(uiFont(Font.BOLD, 15));
-        youAreHereValueLabel.setForeground(TEXT_PRIMARY);
-        hereInner.add(Box.createVerticalGlue());
-        hereInner.add(hereKicker);
-        hereInner.add(Box.createVerticalStrut(s(2)));
-        hereInner.add(youAreHereValueLabel);
-        hereInner.add(Box.createVerticalGlue());
-        hereCard.add(hereInner, BorderLayout.CENTER);
-
-        tripStatusCard = new StatusCardPanel();
-        tripStatusCard.setBorder(scaledBorder(10, 14, 10, 14));
-        JPanel tripInner = new JPanel();
-        tripInner.setOpaque(false);
-        tripInner.setLayout(new BoxLayout(tripInner, BoxLayout.Y_AXIS));
-        tripKickerLabel = new JLabel("Trip Status");
-        tripKickerLabel.setFont(uiFont(Font.BOLD, 11));
-        tripTitleLabel = new JLabel("Ready to go");
-        tripTitleLabel.setFont(uiFont(Font.BOLD, 15));
-        tripDetailLabel = new JLabel("Tap a destination");
-        tripDetailLabel.setFont(uiFont(Font.PLAIN, 12));
-        tripInner.add(Box.createVerticalGlue());
-        tripInner.add(tripKickerLabel);
-        tripInner.add(Box.createVerticalStrut(s(2)));
-        tripInner.add(tripTitleLabel);
-        tripInner.add(Box.createVerticalStrut(s(1)));
-        tripInner.add(tripDetailLabel);
-        tripInner.add(Box.createVerticalGlue());
-        tripStatusCard.add(tripInner, BorderLayout.CENTER);
-
-        statusRow.add(hereCard);
-        statusRow.add(tripStatusCard);
+        JPanel whitespaceSpacer = new JPanel();
+        whitespaceSpacer.setOpaque(false);
+        whitespaceSpacer.setMaximumSize(new Dimension(Integer.MAX_VALUE, s(76)));
+        whitespaceSpacer.setPreferredSize(new Dimension(screenWidth - s(32), s(76)));
+        whitespaceSpacer.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         StopButton stopBtn = new StopButton();
         stopBtn.setAlignmentX(Component.LEFT_ALIGNMENT);
         stopBtn.addActionListener(e -> resetNavigation());
 
-        statusRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-        bottomStack.add(statusRow);
+        bottomStack.add(whitespaceSpacer);
         bottomStack.add(Box.createVerticalStrut(s(10)));
         bottomStack.add(stopBtn);
 
@@ -872,42 +826,6 @@ public class Main {
         }
         destGridPanel.revalidate();
         destGridPanel.repaint();
-
-        youAreHereValueLabel.setText(spot != null ? spot : "Hallway");
-
-        if (alreadyHereName != null && navState == NavState.IDLE) {
-            tripStatusCard.setColors(SURFACE, BORDER);
-            tripKickerLabel.setForeground(TEXT_MUTED);
-            tripTitleLabel.setForeground(TEXT_PRIMARY);
-            tripDetailLabel.setForeground(TEXT_SECONDARY);
-            tripKickerLabel.setText("Trip Status");
-            tripTitleLabel.setText("You're already here");
-            tripDetailLabel.setText("At " + alreadyHereName);
-        } else if (navState == NavState.NAVIGATING && selectedDest != null) {
-            tripStatusCard.setColors(BRAND_NAVY, BRAND_NAVY);
-            tripKickerLabel.setForeground(new Color(255, 255, 255, 200));
-            tripTitleLabel.setForeground(Color.WHITE);
-            tripDetailLabel.setForeground(new Color(255, 255, 255, 220));
-            tripKickerLabel.setText("Heading Out");
-            tripTitleLabel.setText("Heading to " + selectedDest);
-            tripDetailLabel.setText("Waiting...");
-        } else if (navState == NavState.ARRIVED && selectedDest != null) {
-            tripStatusCard.setColors(HEALTH_GREEN, HEALTH_GREEN);
-            tripKickerLabel.setForeground(new Color(255, 255, 255, 200));
-            tripTitleLabel.setForeground(Color.WHITE);
-            tripDetailLabel.setForeground(new Color(255, 255, 255, 220));
-            tripKickerLabel.setText("Arrived");
-            tripTitleLabel.setText("You have arrived!");
-            tripDetailLabel.setText("At " + selectedDest);
-        } else {
-            tripStatusCard.setColors(SURFACE, BORDER);
-            tripKickerLabel.setForeground(TEXT_MUTED);
-            tripTitleLabel.setForeground(TEXT_PRIMARY);
-            tripDetailLabel.setForeground(TEXT_SECONDARY);
-            tripKickerLabel.setText("Trip Status");
-            tripTitleLabel.setText("Ready to go");
-            tripDetailLabel.setText("Tap a destination");
-        }
     }
 
     // ============================================================
@@ -1141,34 +1059,6 @@ public class Main {
         }
     }
 
-    private class StatusCardPanel extends JPanel {
-        private Color fill = SURFACE;
-        private Color stroke = BORDER;
-
-        StatusCardPanel() {
-            super(new BorderLayout());
-            setOpaque(false);
-        }
-
-        void setColors(Color fill, Color stroke) {
-            this.fill = fill;
-            this.stroke = stroke;
-            repaint();
-        }
-
-        @Override
-        protected void paintComponent(Graphics g0) {
-            Graphics2D g = smooth(g0);
-            int rPx = s(16);
-            RoundRectangle2D r = new RoundRectangle2D.Double(0.5, 0.5, getWidth() - 1, getHeight() - 1, rPx, rPx);
-            g.setColor(fill);
-            g.fill(r);
-            g.setColor(stroke);
-            g.draw(r);
-            g.dispose();
-        }
-    }
-
     private class AvatarView extends JComponent {
         private final int size;
 
@@ -1186,7 +1076,29 @@ public class Main {
             Shape circle = new Ellipse2D.Double(0, 0, size, size);
             if (userAvatar != null) {
                 g.setClip(circle);
-                g.drawImage(userAvatar, 0, 0, size, size, null);
+                int imgW = userAvatar.getWidth();
+                int imgH = userAvatar.getHeight();
+                int cropSize = Math.min(imgW, imgH);
+                int sx = (imgW - cropSize) / 2;
+                int sy = (imgH - cropSize) / 2;
+
+                // Center-crop to square and progressively downscale with bicubic filtering
+                BufferedImage current = userAvatar.getSubimage(sx, sy, cropSize, cropSize);
+                int curSize = cropSize;
+                while (curSize / 2 >= size) {
+                    int nextSize = curSize / 2;
+                    BufferedImage tmp = new BufferedImage(nextSize, nextSize, BufferedImage.TYPE_INT_ARGB);
+                    Graphics2D tg = tmp.createGraphics();
+                    tg.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+                    tg.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+                    tg.drawImage(current, 0, 0, nextSize, nextSize, null);
+                    tg.dispose();
+                    current = tmp;
+                    curSize = nextSize;
+                }
+                g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+                g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+                g.drawImage(current, 0, 0, size, size, null);
             } else {
                 g.setColor(BRAND_BLUE);
                 g.fill(circle);
@@ -1376,11 +1288,7 @@ public class Main {
 
             g.setFont(uiFont(Font.BOLD, 17));
             g.setColor(TEXT_PRIMARY);
-            g.drawString(dest.name, s(16), h - s(32));
-
-            g.setFont(uiFont(Font.PLAIN, 12));
-            g.setColor(TEXT_MUTED);
-            g.drawString(dest.subtitle, s(16), h - s(14));
+            g.drawString(dest.name, s(16), h - s(18));
             g.dispose();
         }
     }

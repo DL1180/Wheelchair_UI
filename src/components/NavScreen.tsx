@@ -2,14 +2,12 @@ import React from 'react';
 import {
   ArrowUpDown,
   Bath,
-  CheckCircle2,
   Coffee,
   Compass,
   DoorOpen,
   FlaskConical,
   Info,
   MapPin,
-  Navigation,
 } from 'lucide-react';
 import {
   FLOOR_NAMES,
@@ -55,32 +53,11 @@ export const NavScreen: React.FC<NavScreenProps> = ({
   spot,
   selectedDest,
   navState,
-  alreadyHereName,
   onChangeFloor,
   onSelectRoom,
   onStop,
 }) => {
   const rooms = FLOORS[currentFloor] ?? [];
-
-  let tripClass = '';
-  let tripKicker = 'Trip Status';
-  let tripTitle = 'Ready to go';
-  let tripDetail = 'Tap a destination below';
-
-  if (alreadyHereName && navState === 'IDLE') {
-    tripTitle = "You're already here";
-    tripDetail = `At ${alreadyHereName}`;
-  } else if (navState === 'NAVIGATING' && selectedDest) {
-    tripClass = 'navigating';
-    tripKicker = 'Heading Out';
-    tripTitle = `Heading to ${selectedDest}`;
-    tripDetail = 'Waiting…';
-  } else if (navState === 'ARRIVED' && selectedDest) {
-    tripClass = 'arrived';
-    tripKicker = 'Arrived';
-    tripTitle = 'You have arrived!';
-    tripDetail = `At ${selectedDest}`;
-  }
 
   return (
     <div className="travel-layout">
@@ -149,7 +126,6 @@ export const NavScreen: React.FC<NavScreenProps> = ({
                 </div>
                 <div>
                   <div className="dest-tile-name">{room.name}</div>
-                  <div className="dest-tile-sub">{room.subtitle}</div>
                 </div>
               </button>
             );
@@ -157,30 +133,8 @@ export const NavScreen: React.FC<NavScreenProps> = ({
         </div>
       </section>
 
-      {/* Status Row: You are here + Trip status (right above STOP) */}
-      <section className="travel-status-grid" aria-label="Status">
-        <div className="status-panel-card">
-          <div className="status-kicker">You are here</div>
-          <div className="status-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <Navigation size={16} color="#4B6BFF" />
-            <span>{spot ? spot : 'Hallway'}</span>
-          </div>
-        </div>
-
-        <div className={`status-panel-card ${tripClass}`}>
-          <div className="status-kicker">{tripKicker}</div>
-          <div className="status-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            {navState === 'ARRIVED' && <CheckCircle2 size={18} />}
-            <span>{tripTitle}</span>
-          </div>
-          <div className="status-detail">{tripDetail}</div>
-          {navState === 'NAVIGATING' && (
-            <div className="progress-track">
-              <div className="progress-fill" />
-            </div>
-          )}
-        </div>
-      </section>
+      {/* Preserved whitespace above STOP */}
+      <div style={{ height: 74, flexShrink: 0 }} aria-hidden="true" />
 
       {/* Full-Width STOP Button */}
       <button type="button" className="stop-btn" onClick={onStop}>

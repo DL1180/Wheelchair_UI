@@ -99,6 +99,13 @@ public class Main {
     // Dynamic battery telemetry model (shared by Home and Battery Information pages).
     // Defaults to unavailable until live ESP32 ADS1115/MCP73871 telemetry is received.
     private static final int SOC_UNKNOWN = 255;
+    // Provisional UI warning thresholds only. Validate against the installed
+    // batteries, load and BMS before relying on these in operation.
+    private static final int DRIVE_LOW_SOC_PERCENT = 20;
+    private static final int DRIVE_LOW_MV = 24000;
+    private static final int LOGIC_LOW_MV = 3400;
+    private static final long BATTERY_TELEMETRY_TIMEOUT_NS = 5_000_000_000L;
+    private static final Color BATTERY_WARNING = new Color(180, 83, 9);
 
     private static class BatteryTelemetry {
         boolean controllerConnected = false;
@@ -111,6 +118,7 @@ public class Main {
         boolean charging = false;
         boolean chargeComplete = false;
         boolean chargerFault = false;
+        long lastLiveUpdateNanos = 0;
 
         void resetToUnavailable() {
             controllerConnected = false;
@@ -123,19 +131,21 @@ public class Main {
             charging = false;
             chargeComplete = false;
             chargerFault = false;
+            lastLiveUpdateNanos = 0;
         }
 
-        void loadSimulatedSample() {
+        void loadSimulatedSample(boolean low) {
             controllerConnected = true;
             simulated = true;
             voltagesValid = true;
-            driveMillivolts = 26420;       // 26.42 V simulated 24V LiFePO4 pack
-            driveSocPercent = SOC_UNKNOWN; // Kept unvalidated (never linearly estimated from voltage)
-            logicMillivolts = 3860;        // 3.86 V simulated logic cell (not regulated 5V rail)
+            driveMillivolts = low ? 23900 : 26420;
+            driveSocPercent = low ? 15 : 85; // Explicit test data, not estimated from voltage.
+            logicMillivolts = low ? 3300 : 3860;
             chargerPresent = true;
-            charging = true;
+            charging = !low;
             chargeComplete = false;
             chargerFault = false;
+            lastLiveUpdateNanos = 0;
         }
 
         void applyEsp32Packet(
@@ -159,6 +169,7 @@ public class Main {
             charging = connected && isCharging;
             chargeComplete = connected && isChargeComplete;
             chargerFault = connected && isChargerFault;
+            lastLiveUpdateNanos = System.nanoTime();
         }
 
         boolean hasValidDriveVoltage() {
@@ -171,6 +182,29 @@ public class Main {
 
         boolean hasValidDriveSoc() {
             return (controllerConnected || simulated) && driveSocPercent >= 0 && driveSocPercent <= 100;
+        }
+
+        boolean driveBatteryLow() {
+            return (hasValidDriveSoc() && driveSocPercent <= DRIVE_LOW_SOC_PERCENT)
+                    || (hasValidDriveVoltage() && driveMillivolts <= DRIVE_LOW_MV);
+        }
+
+        boolean logicBatteryLow() {
+            return hasValidLogicVoltage() && logicMillivolts <= LOGIC_LOW_MV;
+        }
+
+        boolean liveTelemetryExpired() {
+            return !simulated && controllerConnected
+                    && System.nanoTime() - lastLiveUpdateNanos >= BATTERY_TELEMETRY_TIMEOUT_NS;
+        }
+
+        // This is a control-power indication, not a full wheelchair safety check.
+        String controlPowerStatus() {
+            if (!controllerConnected) return "Unavailable";
+            if (logicBatteryLow()) return "Low battery";
+            if (chargerFault) return "Check power";
+            if (!hasValidLogicVoltage()) return "Unavailable";
+            return "Power normal";
         }
 
         double millivoltsToVolts(int mv) {
@@ -244,6 +278,9 @@ public class Main {
     private JLabel headerGreetingLabel;
     private SettingsIconButton headerSettingsBtn;
     private JPanel stopAlert;
+    private JPanel batteryAlert;
+    private JLabel batteryAlertTitle;
+    private JLabel batteryAlertMessage;
     private BottomTabButton[] bottomTabs;
 
     // Home widgets
@@ -253,8 +290,8 @@ public class Main {
     private JLabel homeDriveChargeVal;
     private JLabel homeDriveChargeSub;
     private RingGaugeView homeDriveGauge;
-    private JLabel homeDriveVoltVal;
-    private JLabel homeDriveVoltSub;
+    private JLabel homeControlStatusVal;
+    private JLabel homeControlStatusSub;
     private JLabel homeContactNameLabel;
     private JLabel homeContactPhoneLabel;
 
@@ -265,9 +302,7 @@ public class Main {
     private JButton batterySimToggleBtn;
     private JLabel batteryEstChargeVal;
     private RingGaugeView batteryEstChargeGauge;
-    private JLabel batteryDriveVoltVal;
-    private JLabel batteryLogicVoltVal;
-    private JLabel batteryLogicChargeVal;
+    private JLabel batteryControlStatusVal;
 
     // Travel widgets
     private String currentFloor = "6th Floor";
@@ -412,7 +447,12 @@ public class Main {
         JPanel header = new JPanel(new BorderLayout());
         header.setBackground(SURFACE);
         header.add(createTopBar(), BorderLayout.NORTH);
-        header.add(createStopAlert(), BorderLayout.CENTER);
+        JPanel alerts = new JPanel();
+        alerts.setBackground(SURFACE);
+        alerts.setLayout(new BoxLayout(alerts, BoxLayout.Y_AXIS));
+        alerts.add(createStopAlert());
+        alerts.add(createBatteryAlert());
+        header.add(alerts, BorderLayout.CENTER);
         root.add(header, BorderLayout.NORTH);
 
         cardLayout = new CardLayout();
@@ -453,6 +493,15 @@ public class Main {
         refreshTravelUI();
         refreshBatteryUI();
         refreshHomeUI();
+
+        // Do not leave old battery readings displayed as live if updates stop.
+        javax.swing.Timer batteryFreshnessTimer = new javax.swing.Timer(1000, e -> {
+            if (batteryData.liveTelemetryExpired()) {
+                batteryData.resetToUnavailable();
+                refreshBatteryUI();
+            }
+        });
+        batteryFreshnessTimer.start();
 
         // Map a standard decorated window cleanly onto the primary display first
         // so Wayland/XWayland renders it reliably before maximizing.
@@ -626,6 +675,56 @@ public class Main {
         return wrapper;
     }
 
+    private JPanel createBatteryAlert() {
+        JPanel wrapper = new JPanel(new BorderLayout());
+        wrapper.setBackground(SURFACE);
+        wrapper.setBorder(scaledBorder(0, 16, 8, 16));
+
+        RoundedPanel banner = new RoundedPanel(s(12), BATTERY_WARNING, BATTERY_WARNING,
+                new BorderLayout());
+        banner.setBorder(scaledBorder(8, 12, 8, 12));
+        JPanel messages = new JPanel();
+        messages.setOpaque(false);
+        messages.setLayout(new BoxLayout(messages, BoxLayout.Y_AXIS));
+        batteryAlertTitle = new JLabel();
+        batteryAlertTitle.setFont(uiFont(Font.BOLD, 15));
+        batteryAlertTitle.setForeground(Color.WHITE);
+        batteryAlertMessage = new JLabel();
+        batteryAlertMessage.setFont(uiFont(Font.PLAIN, 12));
+        batteryAlertMessage.setForeground(Color.WHITE);
+        messages.add(batteryAlertTitle);
+        messages.add(batteryAlertMessage);
+        banner.add(messages, BorderLayout.CENTER);
+        wrapper.add(banner, BorderLayout.CENTER);
+        batteryAlert = wrapper;
+        wrapper.setVisible(false);
+        return wrapper;
+    }
+
+    private void refreshBatteryAlert() {
+        if (batteryAlert == null) return;
+        boolean driveLow = batteryData.driveBatteryLow();
+        boolean controlLow = batteryData.logicBatteryLow();
+        boolean fault = batteryData.chargerFault;
+        String prefix = batteryData.simulated ? "TEST: " : "";
+        if (driveLow && controlLow) {
+            batteryAlertTitle.setText(prefix + "BATTERIES LOW");
+            batteryAlertMessage.setText("Drive and control batteries: stop safely and recharge.");
+        } else if (controlLow) {
+            batteryAlertTitle.setText(prefix + "CONTROL BATTERY LOW");
+            batteryAlertMessage.setText("Stop safely and recharge.");
+        } else if (driveLow) {
+            batteryAlertTitle.setText(prefix + "DRIVE BATTERY LOW");
+            batteryAlertMessage.setText(fault ? "Recharge and check control power." : "Recharge soon.");
+        } else if (fault) {
+            batteryAlertTitle.setText(prefix + "CONTROL POWER FAULT");
+            batteryAlertMessage.setText("Stop safely and check control power.");
+        }
+        batteryAlert.setVisible(driveLow || controlLow || fault);
+        batteryAlert.getParent().revalidate();
+        batteryAlert.getParent().repaint();
+    }
+
     private void setStopAlertVisible(boolean visible) {
         stopAlert.setVisible(visible);
         stopAlert.getParent().revalidate();
@@ -759,9 +858,9 @@ public class Main {
         homeDriveGauge = new RingGaugeView(-1.0, s(42));
         summaryRow.add(createCompactMetricCard("Drive Battery", homeDriveChargeVal, homeDriveChargeSub, homeDriveGauge));
 
-        homeDriveVoltVal = new JLabel("-- V");
-        homeDriveVoltSub = new JLabel("ESP32 disconnected");
-        summaryRow.add(createCompactMetricCard("Drive Voltage", homeDriveVoltVal, homeDriveVoltSub, new BoltBadgeView()));
+        homeControlStatusVal = new JLabel("Unavailable");
+        homeControlStatusSub = new JLabel("");
+        summaryRow.add(createCompactMetricCard("Control System", homeControlStatusVal, homeControlStatusSub, null));
 
         page.add(summaryRow);
         page.add(Box.createVerticalStrut(s(20)));
@@ -834,7 +933,7 @@ public class Main {
         info.add(subLabel);
 
         card.add(info, BorderLayout.CENTER);
-        card.add(rightGraphic, BorderLayout.EAST);
+        if (rightGraphic != null) card.add(rightGraphic, BorderLayout.EAST);
         return card;
     }
 
@@ -1055,7 +1154,7 @@ public class Main {
         headingRow.setAlignmentX(Component.LEFT_ALIGNMENT);
         headingRow.add(sectionHeading("Battery Information"), BorderLayout.WEST);
 
-        batterySimToggleBtn = new JButton("Test Simulation: Off");
+        batterySimToggleBtn = new JButton("Test: Off");
         batterySimToggleBtn.setFont(uiFont(Font.BOLD, 12));
         batterySimToggleBtn.setForeground(BRAND_BLUE);
         batterySimToggleBtn.setContentAreaFilled(false);
@@ -1078,9 +1177,9 @@ public class Main {
         JPanel bannerStack = new JPanel();
         bannerStack.setOpaque(false);
         bannerStack.setLayout(new BoxLayout(bannerStack, BoxLayout.Y_AXIS));
-        batteryBannerTitle = new JLabel("ESP32 Controller Disconnected");
+        batteryBannerTitle = new JLabel("Battery status unavailable");
         batteryBannerTitle.setFont(uiFont(Font.BOLD, 14));
-        batteryBannerSub = new JLabel("Live battery measurements unavailable");
+        batteryBannerSub = new JLabel("Waiting for battery readings");
         batteryBannerSub.setFont(uiFont(Font.PLAIN, 12));
         bannerStack.add(batteryBannerTitle);
         bannerStack.add(Box.createVerticalStrut(s(2)));
@@ -1090,68 +1189,35 @@ public class Main {
         page.add(batteryBanner);
         page.add(Box.createVerticalStrut(s(16)));
 
-        // Section 1: Drive Battery (24V LiFePO4 Pack)
-        page.add(sectionSubHeading("Drive Battery (24V Pack)"));
-        page.add(Box.createVerticalStrut(s(8)));
-
-        JPanel driveGrid = new JPanel(new GridLayout(1, 2, s(12), 0));
-        driveGrid.setOpaque(false);
-        driveGrid.setMaximumSize(new Dimension(Integer.MAX_VALUE, s(148)));
-        driveGrid.setPreferredSize(new Dimension(screenWidth - s(32), s(148)));
-        driveGrid.setAlignmentX(Component.LEFT_ALIGNMENT);
+        // Two user-facing cards; raw voltages and charger flags remain in batteryData.
+        JPanel batteryCards = new JPanel(new GridLayout(2, 1, 0, s(12)));
+        batteryCards.setOpaque(false);
+        batteryCards.setMaximumSize(new Dimension(Integer.MAX_VALUE, s(248)));
+        batteryCards.setPreferredSize(new Dimension(screenWidth - s(32), s(248)));
+        batteryCards.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         batteryEstChargeVal = new JLabel("Unavailable");
         batteryEstChargeGauge = new RingGaugeView(-1.0, s(48));
-        driveGrid.add(createBatteryInfoCard(
-                "Estimated Battery Charge",
-                batteryEstChargeVal,
-                batteryEstChargeGauge
-        ));
+        batteryCards.add(createBatteryInfoCard(
+                "Drive Battery", batteryEstChargeVal, batteryEstChargeGauge));
 
-        batteryDriveVoltVal = new JLabel("Unavailable");
-        driveGrid.add(createBatteryInfoCard(
-                "Drive Pack Voltage",
-                batteryDriveVoltVal,
-                null
-        ));
+        batteryControlStatusVal = new JLabel("Unavailable");
+        batteryCards.add(createBatteryInfoCard(
+                "Control System", batteryControlStatusVal, null));
 
-        page.add(driveGrid);
-        page.add(Box.createVerticalStrut(s(18)));
-
-        // Section 2: Logic Battery (Separate Cell Supply)
-        page.add(sectionSubHeading("Logic Battery (Cell Supply)"));
-        page.add(Box.createVerticalStrut(s(8)));
-
-        JPanel logicGrid = new JPanel(new GridLayout(1, 2, s(12), 0));
-        logicGrid.setOpaque(false);
-        logicGrid.setMaximumSize(new Dimension(Integer.MAX_VALUE, s(148)));
-        logicGrid.setPreferredSize(new Dimension(screenWidth - s(32), s(148)));
-        logicGrid.setAlignmentX(Component.LEFT_ALIGNMENT);
-
-        batteryLogicVoltVal = new JLabel("Unavailable");
-        logicGrid.add(createBatteryInfoCard(
-                "Logic Cell Voltage",
-                batteryLogicVoltVal,
-                null
-        ));
-
-        batteryLogicChargeVal = new JLabel("Unavailable");
-        logicGrid.add(createBatteryInfoCard(
-                "Charging Status",
-                batteryLogicChargeVal,
-                null
-        ));
-
-        page.add(logicGrid);
+        page.add(batteryCards);
         page.add(Box.createVerticalGlue());
         return page;
     }
 
     private void toggleBatterySimulation() {
-        if (batteryData.simulated) {
-            batteryData.resetToUnavailable();
+        // Off -> normal sample -> low sample -> off. Never present samples as live.
+        if (!batteryData.simulated) {
+            batteryData.loadSimulatedSample(false);
+        } else if (!batteryData.driveBatteryLow()) {
+            batteryData.loadSimulatedSample(true);
         } else {
-            batteryData.loadSimulatedSample();
+            batteryData.resetToUnavailable();
         }
         refreshBatteryUI();
     }
@@ -1159,82 +1225,71 @@ public class Main {
     private void refreshBatteryUI() {
         boolean sim = batteryData.simulated;
         boolean conn = batteryData.controllerConnected;
-
-        String driveChargeShort = batteryData.formatDriveCharge("--");
-        String driveChargeLong = batteryData.formatDriveCharge("Unavailable");
-        String driveVoltsShort = batteryData.formatDriveVoltage("-- V");
-        String driveVoltsLong = batteryData.formatDriveVoltage("Unavailable");
-        String logicVoltsLong = batteryData.formatLogicVoltage("Unavailable");
-        String chargingStatus = batteryData.formatChargingStatus();
+        boolean driveLow = batteryData.driveBatteryLow();
+        String driveCharge = batteryData.formatDriveCharge("Unavailable");
+        String controlStatus = batteryData.controlPowerStatus();
+        Color controlColor = batteryData.logicBatteryLow() || batteryData.chargerFault
+                ? BATTERY_WARNING
+                : "Power normal".equals(controlStatus) ? HEALTH_GREEN_TEXT : TEXT_SECONDARY;
+        Color driveColor = driveLow ? BATTERY_WARNING : TEXT_PRIMARY;
 
         double socFraction = batteryData.hasValidDriveSoc()
-                ? (batteryData.driveSocPercent / 100.0)
-                : -1.0;
+                ? (batteryData.driveSocPercent / 100.0) : -1.0;
 
-        // Sync Home Page Battery Summary from the same batteryData source
+        // Home and Battery Information always use the same telemetry.
         if (homeDriveChargeVal != null) {
-            homeDriveChargeVal.setText(driveChargeShort);
-            homeDriveChargeSub.setText(sim ? "Simulated · Unvalidated" : (conn ? "Drive battery" : "Unavailable"));
+            homeDriveChargeVal.setText(batteryData.formatDriveCharge("--"));
+            homeDriveChargeVal.setForeground(driveColor);
+            homeDriveChargeSub.setText(sim ? "Test data" : driveLow ? "Low battery" :
+                    batteryData.hasValidDriveSoc() ? "" : "Unavailable");
             homeDriveGauge.setSoc(socFraction);
         }
-        if (homeDriveVoltVal != null) {
-            homeDriveVoltVal.setText(driveVoltsShort);
-            homeDriveVoltSub.setText(sim ? "Simulated (Test)" : (conn ? "24V LiFePO4 pack" : "ESP32 disconnected"));
+        if (homeControlStatusVal != null) {
+            homeControlStatusVal.setText(controlStatus);
+            homeControlStatusVal.setFont(uiFont(Font.BOLD, 16));
+            homeControlStatusVal.setForeground(controlColor);
+            homeControlStatusSub.setText(sim ? "Test data" : "");
         }
 
-        // Sync Battery Information Page
         if (batteryBanner != null) {
             if (sim) {
                 batteryBanner.setColors(BRAND_BLUE_SOFT, BRAND_BLUE);
                 batteryBannerTitle.setForeground(BRAND_NAVY);
                 batteryBannerSub.setForeground(BRAND_BLUE);
-                batteryBannerTitle.setText("SIMULATED TEST DATA (Not live ESP32)");
-                batteryBannerSub.setText("Sample battery readings");
-                batterySimToggleBtn.setText("Test Simulation: On");
-            } else if (conn && batteryData.voltagesValid) {
-                batteryBanner.setColors(HEALTH_GREEN_SOFT, HEALTH_GREEN);
-                batteryBannerTitle.setForeground(HEALTH_GREEN_TEXT);
-                batteryBannerSub.setForeground(TEXT_SECONDARY);
-                batteryBannerTitle.setText("ESP32 Controller Connected");
-                batteryBannerSub.setText("Live battery measurements available");
-                batterySimToggleBtn.setText("Test Simulation: Off");
-            } else if (conn) {
+                batteryBannerTitle.setText("SIMULATED TEST DATA");
+                batteryBannerSub.setText("Not live battery readings");
+                batterySimToggleBtn.setText(driveLow ? "Test: Low" : "Test: Normal");
+            } else if (conn && (batteryData.hasValidDriveSoc()
+                    || batteryData.hasValidDriveVoltage() || batteryData.hasValidLogicVoltage())) {
                 batteryBanner.setColors(SURFACE_SUBTLE, BORDER);
                 batteryBannerTitle.setForeground(TEXT_PRIMARY);
                 batteryBannerSub.setForeground(TEXT_SECONDARY);
-                batteryBannerTitle.setText("ESP32 Connected · Telemetry Stale");
-                batteryBannerSub.setText("Live battery measurements unavailable");
-                batterySimToggleBtn.setText("Test Simulation: Off");
+                batteryBannerTitle.setText("Battery readings available");
+                batteryBannerSub.setText(batteryData.hasValidDriveSoc()
+                        ? "Live battery data" : "Charge percentage unavailable");
+                batterySimToggleBtn.setText("Test: Off");
             } else {
                 batteryBanner.setColors(SURFACE, BORDER);
                 batteryBannerTitle.setForeground(TEXT_PRIMARY);
                 batteryBannerSub.setForeground(TEXT_SECONDARY);
-                batteryBannerTitle.setText("ESP32 Controller Disconnected");
-                batteryBannerSub.setText("Live battery measurements unavailable");
-                batterySimToggleBtn.setText("Test Simulation: Off");
+                batteryBannerTitle.setText("Battery status unavailable");
+                batteryBannerSub.setText("Waiting for battery readings");
+                batterySimToggleBtn.setText("Test: Off");
             }
         }
 
         if (batteryEstChargeVal != null) {
-            batteryEstChargeVal.setText(driveChargeLong);
+            batteryEstChargeVal.setText(driveCharge);
+            batteryEstChargeVal.setForeground(driveColor);
             batteryEstChargeVal.setFont(uiFont(Font.BOLD, batteryData.hasValidDriveSoc() ? 24 : 20));
             batteryEstChargeGauge.setSoc(socFraction);
         }
-
-        if (batteryDriveVoltVal != null) {
-            batteryDriveVoltVal.setText(driveVoltsLong);
-            batteryDriveVoltVal.setFont(uiFont(Font.BOLD, batteryData.hasValidDriveVoltage() ? 24 : 20));
+        if (batteryControlStatusVal != null) {
+            batteryControlStatusVal.setText(controlStatus);
+            batteryControlStatusVal.setForeground(controlColor);
+            batteryControlStatusVal.setFont(uiFont(Font.BOLD, 20));
         }
-
-        if (batteryLogicVoltVal != null) {
-            batteryLogicVoltVal.setText(logicVoltsLong);
-            batteryLogicVoltVal.setFont(uiFont(Font.BOLD, batteryData.hasValidLogicVoltage() ? 24 : 20));
-        }
-
-        if (batteryLogicChargeVal != null) {
-            batteryLogicChargeVal.setText(chargingStatus);
-            batteryLogicChargeVal.setFont(uiFont(Font.BOLD, 20));
-        }
+        refreshBatteryAlert();
     }
 
     private JPanel createBatteryInfoCard(String title, JLabel valLabel, JComponent accessory) {

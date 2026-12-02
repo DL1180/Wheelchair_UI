@@ -243,6 +243,7 @@ public class Main {
     private AvatarView headerAvatar;
     private JLabel headerGreetingLabel;
     private SettingsIconButton headerSettingsBtn;
+    private JPanel stopAlert;
     private BottomTabButton[] bottomTabs;
 
     // Home widgets
@@ -263,14 +264,10 @@ public class Main {
     private JLabel batteryBannerSub;
     private JButton batterySimToggleBtn;
     private JLabel batteryEstChargeVal;
-    private JLabel batteryEstChargeSub;
     private RingGaugeView batteryEstChargeGauge;
     private JLabel batteryDriveVoltVal;
-    private JLabel batteryDriveVoltSub;
     private JLabel batteryLogicVoltVal;
-    private JLabel batteryLogicVoltSub;
     private JLabel batteryLogicChargeVal;
-    private JLabel batteryLogicChargeSub;
 
     // Travel widgets
     private String currentFloor = "6th Floor";
@@ -411,7 +408,11 @@ public class Main {
         JPanel root = new JPanel(new BorderLayout());
         root.setBackground(BG_CANVAS);
 
-        root.add(createTopBar(), BorderLayout.NORTH);
+        JPanel header = new JPanel(new BorderLayout());
+        header.setBackground(SURFACE);
+        header.add(createTopBar(), BorderLayout.NORTH);
+        header.add(createStopAlert(), BorderLayout.CENTER);
+        root.add(header, BorderLayout.NORTH);
 
         cardLayout = new CardLayout();
         contentPanel = new JPanel(cardLayout);
@@ -593,6 +594,46 @@ public class Main {
         bar.add(left, BorderLayout.WEST);
         bar.add(headerSettingsBtn, BorderLayout.EAST);
         return bar;
+    }
+
+    private JPanel createStopAlert() {
+        JPanel wrapper = new JPanel(new BorderLayout());
+        wrapper.setBackground(SURFACE);
+        wrapper.setBorder(scaledBorder(0, 16, 8, 16));
+
+        RoundedPanel banner = new RoundedPanel(s(12), STOP_RED_HOVER, STOP_RED_HOVER,
+                new BorderLayout(s(8), 0));
+        banner.setBorder(scaledBorder(8, 12, 8, 12));
+        JLabel message = new JLabel("\u26A0  STOP PRESSED");
+        message.setFont(uiFont(Font.BOLD, 16));
+        message.setForeground(Color.WHITE);
+        banner.add(message, BorderLayout.CENTER);
+
+        JButton dismiss = new JButton("Dismiss");
+        dismiss.setFont(uiFont(Font.BOLD, 12));
+        dismiss.setForeground(Color.WHITE);
+        dismiss.setBackground(STOP_RED);
+        dismiss.setFocusPainted(false);
+        dismiss.setBorder(scaledBorder(8, 12, 8, 12));
+        dismiss.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        dismiss.addActionListener(e -> setStopAlertVisible(false));
+        banner.add(dismiss, BorderLayout.EAST);
+
+        wrapper.add(banner, BorderLayout.CENTER);
+        stopAlert = wrapper;
+        wrapper.setVisible(false);
+        return wrapper;
+    }
+
+    private void setStopAlertVisible(boolean visible) {
+        stopAlert.setVisible(visible);
+        stopAlert.getParent().revalidate();
+        stopAlert.getParent().repaint();
+    }
+
+    private void handleStopPressed() {
+        resetNavigation();
+        setStopAlertVisible(true);
     }
 
     private JPanel createBottomNav() {
@@ -876,7 +917,7 @@ public class Main {
 
         StopButton stopBtn = new StopButton();
         stopBtn.setAlignmentX(Component.LEFT_ALIGNMENT);
-        stopBtn.addActionListener(e -> resetNavigation());
+        stopBtn.addActionListener(e -> handleStopPressed());
 
         bottomStack.add(whitespaceSpacer);
         bottomStack.add(Box.createVerticalStrut(s(10)));
@@ -911,6 +952,7 @@ public class Main {
             return;
         }
 
+        setStopAlertVisible(false);
         alreadyHereName = null;
         selectedDest = dest.name;
         navState = NavState.NAVIGATING;
@@ -1033,7 +1075,7 @@ public class Main {
         bannerStack.setLayout(new BoxLayout(bannerStack, BoxLayout.Y_AXIS));
         batteryBannerTitle = new JLabel("ESP32 Controller Disconnected");
         batteryBannerTitle.setFont(uiFont(Font.BOLD, 14));
-        batteryBannerSub = new JLabel("Live ADS1115 & charger telemetry unavailable");
+        batteryBannerSub = new JLabel("Live battery measurements unavailable");
         batteryBannerSub.setFont(uiFont(Font.PLAIN, 12));
         bannerStack.add(batteryBannerTitle);
         bannerStack.add(Box.createVerticalStrut(s(2)));
@@ -1054,21 +1096,17 @@ public class Main {
         driveGrid.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         batteryEstChargeVal = new JLabel("Unavailable");
-        batteryEstChargeSub = new JLabel("Waiting for validated SoC");
         batteryEstChargeGauge = new RingGaugeView(-1.0, s(48));
         driveGrid.add(createBatteryInfoCard(
                 "Estimated Battery Charge",
                 batteryEstChargeVal,
-                batteryEstChargeSub,
                 batteryEstChargeGauge
         ));
 
         batteryDriveVoltVal = new JLabel("Unavailable");
-        batteryDriveVoltSub = new JLabel("24V LiFePO4 pack");
         driveGrid.add(createBatteryInfoCard(
                 "Drive Pack Voltage",
                 batteryDriveVoltVal,
-                batteryDriveVoltSub,
                 null
         ));
 
@@ -1086,20 +1124,16 @@ public class Main {
         logicGrid.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         batteryLogicVoltVal = new JLabel("Unavailable");
-        batteryLogicVoltSub = new JLabel("Cell voltage (not 5V rail)");
         logicGrid.add(createBatteryInfoCard(
                 "Logic Cell Voltage",
                 batteryLogicVoltVal,
-                batteryLogicVoltSub,
                 null
         ));
 
         batteryLogicChargeVal = new JLabel("Unavailable");
-        batteryLogicChargeSub = new JLabel("MCP73871 logic charger");
         logicGrid.add(createBatteryInfoCard(
                 "Charging Status",
                 batteryLogicChargeVal,
-                batteryLogicChargeSub,
                 null
         ));
 
@@ -1150,21 +1184,21 @@ public class Main {
                 batteryBannerTitle.setForeground(BRAND_NAVY);
                 batteryBannerSub.setForeground(BRAND_BLUE);
                 batteryBannerTitle.setText("SIMULATED TEST DATA (Not live ESP32)");
-                batteryBannerSub.setText("Showing mock ADS1115 mV & charger flags for UI testing");
+                batteryBannerSub.setText("Sample battery readings");
                 batterySimToggleBtn.setText("Test Simulation: On");
             } else if (conn && batteryData.voltagesValid) {
                 batteryBanner.setColors(HEALTH_GREEN_SOFT, HEALTH_GREEN);
                 batteryBannerTitle.setForeground(HEALTH_GREEN_TEXT);
                 batteryBannerSub.setForeground(TEXT_SECONDARY);
                 batteryBannerTitle.setText("ESP32 Controller Connected");
-                batteryBannerSub.setText("Live ADS1115 & MCP73871 telemetry valid");
+                batteryBannerSub.setText("Live battery measurements available");
                 batterySimToggleBtn.setText("Test Simulation: Off");
             } else if (conn) {
                 batteryBanner.setColors(SURFACE_SUBTLE, BORDER);
                 batteryBannerTitle.setForeground(TEXT_PRIMARY);
                 batteryBannerSub.setForeground(TEXT_SECONDARY);
                 batteryBannerTitle.setText("ESP32 Connected · Telemetry Stale");
-                batteryBannerSub.setText("Waiting for valid ADC & charger readings");
+                batteryBannerSub.setText("Live battery measurements unavailable");
                 batterySimToggleBtn.setText("Test Simulation: Off");
             } else {
                 batteryBanner.setColors(SURFACE, BORDER);
@@ -1179,38 +1213,26 @@ public class Main {
         if (batteryEstChargeVal != null) {
             batteryEstChargeVal.setText(driveChargeLong);
             batteryEstChargeVal.setFont(uiFont(Font.BOLD, batteryData.hasValidDriveSoc() ? 24 : 20));
-            batteryEstChargeSub.setText(sim
-                    ? "Simulated · SoC unvalidated"
-                    : (batteryData.hasValidDriveSoc() ? "Validated drive estimate" : "Waiting for validated SoC"));
             batteryEstChargeGauge.setSoc(socFraction);
         }
 
         if (batteryDriveVoltVal != null) {
             batteryDriveVoltVal.setText(driveVoltsLong);
             batteryDriveVoltVal.setFont(uiFont(Font.BOLD, batteryData.hasValidDriveVoltage() ? 24 : 20));
-            batteryDriveVoltSub.setText(sim
-                    ? "Simulated 24V pack (mV/1000)"
-                    : "24V LiFePO4 pack · ADS1115");
         }
 
         if (batteryLogicVoltVal != null) {
             batteryLogicVoltVal.setText(logicVoltsLong);
             batteryLogicVoltVal.setFont(uiFont(Font.BOLD, batteryData.hasValidLogicVoltage() ? 24 : 20));
-            batteryLogicVoltSub.setText(sim
-                    ? "Simulated cell (not 5V rail)"
-                    : "Cell voltage (not 5V rail)");
         }
 
         if (batteryLogicChargeVal != null) {
             batteryLogicChargeVal.setText(chargingStatus);
             batteryLogicChargeVal.setFont(uiFont(Font.BOLD, 20));
-            batteryLogicChargeSub.setText(sim
-                    ? "Simulated MCP73871 status"
-                    : "MCP73871 logic charger");
         }
     }
 
-    private JPanel createBatteryInfoCard(String title, JLabel valLabel, JLabel subLabel, JComponent accessory) {
+    private JPanel createBatteryInfoCard(String title, JLabel valLabel, JComponent accessory) {
         RoundedPanel card = new RoundedPanel(s(20), SURFACE, BORDER, new BorderLayout(s(8), s(10)));
         card.setBorder(scaledBorder(16, 16, 16, 16));
 
@@ -1227,12 +1249,9 @@ public class Main {
         valWrap.setLayout(new BoxLayout(valWrap, BoxLayout.Y_AXIS));
         valLabel.setFont(uiFont(Font.BOLD, 20));
         valLabel.setForeground(TEXT_PRIMARY);
-        subLabel.setFont(uiFont(Font.PLAIN, 12));
-        subLabel.setForeground(TEXT_SECONDARY);
         valWrap.add(Box.createVerticalGlue());
         valWrap.add(valLabel);
-        valWrap.add(Box.createVerticalStrut(s(4)));
-        valWrap.add(subLabel);
+
 
         bottom.add(valWrap, BorderLayout.CENTER);
         if (accessory != null) {

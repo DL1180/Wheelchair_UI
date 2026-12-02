@@ -65,9 +65,9 @@ export const BatteryScreen: React.FC<BatteryScreenProps> = ({
         </div>
         <div className="battery-banner-sub">
           {battery.simulated
-            ? 'Showing mock ADS1115 mV & charger flags for UI testing'
+            ? 'Sample battery readings'
             : battery.controllerConnected && battery.voltagesValid
-            ? 'Live ADS1115 & MCP73871 telemetry valid'
+            ? 'Live battery measurements available'
             : 'Live battery measurements unavailable'}
         </div>
       </div>
@@ -88,13 +88,6 @@ export const BatteryScreen: React.FC<BatteryScreenProps> = ({
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
             <div>
               <div className="metric-value-md tabular-nums">{chargeText}</div>
-              <div className="metric-sub">
-                {battery.simulated
-                  ? 'Simulated · SoC unvalidated'
-                  : socValid
-                  ? 'Validated drive estimate'
-                  : 'Waiting for validated SoC'}
-              </div>
             </div>
             <svg width="52" height="52" viewBox="0 0 60 60" aria-hidden="true" style={{ flexShrink: 0 }}>
               <circle cx="30" cy="30" r={ringRadius} fill="none" stroke="#E4EAF3" strokeWidth="6" />
@@ -125,11 +118,6 @@ export const BatteryScreen: React.FC<BatteryScreenProps> = ({
           </div>
           <div>
             <div className="metric-value-md tabular-nums">{driveVoltsText}</div>
-            <div className="metric-sub">
-              {battery.simulated
-                ? 'Simulated 24V pack (mV/1000)'
-                : '24V LiFePO4 pack · ADS1115'}
-            </div>
           </div>
         </div>
       </div>
@@ -149,11 +137,6 @@ export const BatteryScreen: React.FC<BatteryScreenProps> = ({
           </div>
           <div>
             <div className="metric-value-md tabular-nums">{logicVoltsText}</div>
-            <div className="metric-sub">
-              {battery.simulated
-                ? 'Simulated cell (not 5V rail)'
-                : 'Cell voltage (not 5V rail)'}
-            </div>
           </div>
         </div>
 
@@ -166,11 +149,6 @@ export const BatteryScreen: React.FC<BatteryScreenProps> = ({
           </div>
           <div>
             <div className="metric-value-md">{logicChargingText}</div>
-            <div className="metric-sub">
-              {battery.simulated
-                ? 'Simulated MCP73871 status'
-                : 'MCP73871 logic charger'}
-            </div>
           </div>
         </div>
       </div>

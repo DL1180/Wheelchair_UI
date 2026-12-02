@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { BatteryCharging, Home, MapPin, Settings } from 'lucide-react';
+import { AlertTriangle, BatteryCharging, Home, MapPin, Settings } from 'lucide-react';
 import {
   BatteryTelemetry,
   DEFAULT_FLOOR,
@@ -52,6 +52,7 @@ export const App: React.FC = () => {
 
   const [selectedDest, setSelectedDest] = useState<string | null>(null);
   const [navState, setNavState] = useState<NavState>('IDLE');
+  const [stopPressed, setStopPressed] = useState(false);
   const [alreadyHereName, setAlreadyHereName] = useState<string | null>(null);
 
   const navTimerRef = useRef<number | null>(null);
@@ -100,6 +101,11 @@ export const App: React.FC = () => {
     setAlreadyHereName(null);
   }, [clearTripTimers]);
 
+  const handleStopPressed = () => {
+    resetNavigation();
+    setStopPressed(true);
+  };
+
   const changeFloor = (nextFloor: string) => {
     if (navState === 'NAVIGATING') return;
     if (!FLOORS[nextFloor]) return;
@@ -126,6 +132,7 @@ export const App: React.FC = () => {
       return;
     }
 
+    setStopPressed(false);
     setAlreadyHereName(null);
     setSelectedDest(room.name);
     setNavState('NAVIGATING');
@@ -179,6 +186,17 @@ export const App: React.FC = () => {
               <Settings size={20} />
             </button>
           </div>
+          {stopPressed && (
+            <div className="stop-alert">
+              <div className="stop-alert-message" role="alert">
+                <AlertTriangle size={20} aria-hidden="true" />
+                <span>STOP PRESSED</span>
+              </div>
+              <button type="button" onClick={() => setStopPressed(false)}>
+                Dismiss
+              </button>
+            </div>
+          )}
         </header>
 
         <main
@@ -205,7 +223,7 @@ export const App: React.FC = () => {
               alreadyHereName={alreadyHereName}
               onChangeFloor={changeFloor}
               onSelectRoom={handleSelectRoom}
-              onStop={resetNavigation}
+              onStop={handleStopPressed}
             />
           )}
 

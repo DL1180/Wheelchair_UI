@@ -278,6 +278,7 @@ public class Main {
     private String alreadyHereName = null;
 
     private JLabel travelFloorHint;
+    private JLabel travelDestinationHeading;
     private final Map<String, FloorToggleButton> floorButtons = new LinkedHashMap<>();
     private JPanel destGridPanel;
 
@@ -629,6 +630,7 @@ public class Main {
         stopAlert.setVisible(visible);
         stopAlert.getParent().revalidate();
         stopAlert.getParent().repaint();
+        refreshTravelUI();
     }
 
     private void handleStopPressed() {
@@ -897,7 +899,8 @@ public class Main {
         // 2. Center: Where would you like to go? (2x2 grid expands smoothly)
         JPanel centerWrap = new JPanel(new BorderLayout(0, s(10)));
         centerWrap.setOpaque(false);
-        centerWrap.add(sectionSubHeading("Where would you like to go?"), BorderLayout.NORTH);
+        travelDestinationHeading = sectionSubHeading("Where would you like to go?");
+        centerWrap.add(travelDestinationHeading, BorderLayout.NORTH);
 
         destGridPanel = new JPanel(new GridLayout(2, 2, s(12), s(12)));
         destGridPanel.setOpaque(false);
@@ -937,7 +940,7 @@ public class Main {
     }
 
     private void selectDestination(Destination dest) {
-        if (navState != NavState.IDLE) return;
+        if (stopAlert.isVisible() || navState != NavState.IDLE) return;
 
         if (dest.name.equals(spot)) {
             alreadyHereName = dest.name;
@@ -952,7 +955,6 @@ public class Main {
             return;
         }
 
-        setStopAlertVisible(false);
         alreadyHereName = null;
         selectedDest = dest.name;
         navState = NavState.NAVIGATING;
@@ -988,6 +990,8 @@ public class Main {
     }
 
     private void refreshTravelUI() {
+        boolean stopLocked = stopAlert.isVisible();
+        travelDestinationHeading.setText(stopLocked ? "Dismiss STOP to continue" : "Where would you like to go?");
         travelFloorHint.setText(navState == NavState.NAVIGATING ? "Locked during trip" : currentFloor);
         for (Map.Entry<String, FloorToggleButton> entry : floorButtons.entrySet()) {
             entry.getValue().setActive(entry.getKey().equals(currentFloor));
@@ -1001,7 +1005,8 @@ public class Main {
                 boolean isSel = d.name.equals(selectedDest);
                 boolean isHere = d.name.equals(spot) && navState == NavState.IDLE;
                 DestinationTile tile = new DestinationTile(d, isSel, isHere);
-                tile.setEnabled(navState == NavState.IDLE);
+                tile.setEnabled(!stopLocked && navState == NavState.IDLE);
+                if (stopLocked) tile.setCursor(Cursor.getDefaultCursor());
                 tile.addActionListener(e -> selectDestination(d));
                 destGridPanel.add(tile);
             }
@@ -1715,7 +1720,7 @@ public class Main {
             g.setColor(stroke);
             g.draw(r);
 
-            String badge = here ? "Here" : selected ? "Selected" : "Go";
+            String badge = stopAlert.isVisible() ? "Locked" : here ? "Here" : selected ? "Selected" : "Go";
             Color badgeColor = here ? HEALTH_GREEN_TEXT : selected ? BRAND_BLUE : TEXT_MUTED;
             g.setFont(uiFont(Font.BOLD, 12));
             g.setColor(badgeColor);

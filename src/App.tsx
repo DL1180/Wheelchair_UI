@@ -119,7 +119,7 @@ export const App: React.FC = () => {
   };
 
   const handleSelectRoom = (room: Room) => {
-    if (navState !== 'IDLE') return;
+    if (stopPressed || navState !== 'IDLE') return;
 
     if (room.name === spot) {
       setAlreadyHereName(room.name);
@@ -132,7 +132,6 @@ export const App: React.FC = () => {
       return;
     }
 
-    setStopPressed(false);
     setAlreadyHereName(null);
     setSelectedDest(room.name);
     setNavState('NAVIGATING');
@@ -221,6 +220,7 @@ export const App: React.FC = () => {
               selectedDest={selectedDest}
               navState={navState}
               alreadyHereName={alreadyHereName}
+              stopPressed={stopPressed}
               onChangeFloor={changeFloor}
               onSelectRoom={handleSelectRoom}
               onStop={handleStopPressed}

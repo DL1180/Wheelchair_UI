@@ -23,6 +23,7 @@ interface NavScreenProps {
   selectedDest: string | null;
   navState: NavState;
   alreadyHereName: string | null;
+  stopPressed: boolean;
   onChangeFloor: (floor: string) => void;
   onSelectRoom: (room: Room) => void;
   onStop: () => void;
@@ -56,6 +57,7 @@ export const NavScreen: React.FC<NavScreenProps> = ({
   spot,
   selectedDest,
   navState,
+  stopPressed,
   onChangeFloor,
   onSelectRoom,
   onStop,
@@ -96,7 +98,7 @@ export const NavScreen: React.FC<NavScreenProps> = ({
       {/* Destination Grid */}
       <section className="dest-section">
         <div className="section-header-row" style={{ marginBottom: 0 }}>
-          <h2 className="section-sub-heading">Where would you like to go?</h2>
+          <h2 className="section-sub-heading">{stopPressed ? 'Dismiss STOP to continue' : 'Where would you like to go?'}</h2>
         </div>
 
         <div className="dest-grid">
@@ -107,7 +109,7 @@ export const NavScreen: React.FC<NavScreenProps> = ({
               <button
                 key={room.name}
                 type="button"
-                disabled={navState !== 'IDLE'}
+                disabled={stopPressed || navState !== 'IDLE'}
                 className={`dest-tile${isSelected ? ' selected' : ''}${isHere ? ' here' : ''}`}
                 onClick={() => onSelectRoom(room)}
               >
@@ -121,7 +123,7 @@ export const NavScreen: React.FC<NavScreenProps> = ({
                       : 'var(--text-muted)',
                   }}
                 >
-                  {isHere ? 'Here' : isSelected ? 'Selected' : 'Go'}
+                  {stopPressed ? 'Locked' : isHere ? 'Here' : isSelected ? 'Selected' : 'Go'}
                 </span>
                 <div className="dest-icon-box">
                   {room.imageUrl ? (

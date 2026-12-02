@@ -1,11 +1,11 @@
 import React from 'react';
 import { ChevronRight, Phone, UserPlus, Zap } from 'lucide-react';
 import {
-  BATTERY_AH,
-  DEMO_AMPS,
-  DEMO_SOC,
+  BatteryTelemetry,
+  formatDriveCharge,
+  formatDriveVoltage,
+  hasValidDriveSoc,
   NavState,
-  packVolts,
   PageId,
   UserProfile,
 } from '../data/floors';
@@ -16,6 +16,7 @@ interface HomeScreenProps {
   navState: NavState;
   selectedDest: string | null;
   profile: UserProfile;
+  battery: BatteryTelemetry;
   onNavigateTab: (page: PageId) => void;
 }
 
@@ -25,16 +26,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   navState,
   selectedDest,
   profile,
+  battery,
   onNavigateTab,
 }) => {
-  const chargePercent = Math.round(DEMO_SOC * 100);
-  const capacityAh = Math.round(DEMO_SOC * BATTERY_AH);
-  const volts = packVolts(chargePercent).toFixed(1);
-  const estHours = ((DEMO_SOC * BATTERY_AH) / DEMO_AMPS).toFixed(1);
+  const socValid = hasValidDriveSoc(battery);
+  const chargeText = formatDriveCharge(battery, '--');
+  const voltsText = formatDriveVoltage(battery, '-- V');
 
   const ringRadius = 18;
   const ringCircumference = 2 * Math.PI * ringRadius;
-  const ringOffset = ringCircumference * (1 - DEMO_SOC);
+  const ringOffset = socValid
+    ? ringCircumference * (1 - battery.driveSocPercent / 100)
+    : ringCircumference;
 
   const locationSummary =
     navState === 'NAVIGATING' && selectedDest
@@ -97,7 +100,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         </button>
       </section>
 
-      {/* Section 2: Compressed Battery Summary */}
+      {/* Section 2: Compressed Battery Summary (reads from shared BatteryTelemetry) */}
       <section>
         <div className="section-header-row">
           <h2 className="section-sub-heading">Battery Summary</h2>
@@ -114,10 +117,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         <div className="summary-grid-2">
           <div className="metric-card metric-card--compact">
             <div className="metric-compact-info">
-              <div className="metric-label">Charge</div>
-              <div className="metric-value-md tabular-nums">{chargePercent}%</div>
-              <div className="metric-sub-compact tabular-nums">
-                {capacityAh}/{BATTERY_AH} Ah · Good
+              <div className="metric-label">Drive Battery</div>
+              <div className="metric-value-md tabular-nums">{chargeText}</div>
+              <div className="metric-sub-compact">
+                {battery.simulated
+                  ? 'Simulated · Unvalidated'
+                  : battery.controllerConnected
+                  ? 'Drive estimate'
+                  : 'Unavailable'}
               </div>
             </div>
             <svg width="44" height="44" viewBox="0 0 48 48" aria-hidden="true" style={{ flexShrink: 0 }}>
@@ -129,27 +136,33 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 stroke="#E4EAF3"
                 strokeWidth="5"
               />
-              <circle
-                cx="24"
-                cy="24"
-                r={ringRadius}
-                fill="none"
-                stroke="#10B981"
-                strokeWidth="5"
-                strokeLinecap="round"
-                strokeDasharray={ringCircumference}
-                strokeDashoffset={ringOffset}
-                transform="rotate(-90 24 24)"
-              />
+              {socValid && (
+                <circle
+                  cx="24"
+                  cy="24"
+                  r={ringRadius}
+                  fill="none"
+                  stroke="#10B981"
+                  strokeWidth="5"
+                  strokeLinecap="round"
+                  strokeDasharray={ringCircumference}
+                  strokeDashoffset={ringOffset}
+                  transform="rotate(-90 24 24)"
+                />
+              )}
             </svg>
           </div>
 
           <div className="metric-card metric-card--compact">
             <div className="metric-compact-info">
-              <div className="metric-label">Output</div>
-              <div className="metric-value-md tabular-nums">{volts} V</div>
-              <div className="metric-sub-compact tabular-nums">
-                {DEMO_AMPS.toFixed(1)} A · ~{estHours}h
+              <div className="metric-label">Drive Voltage</div>
+              <div className="metric-value-md tabular-nums">{voltsText}</div>
+              <div className="metric-sub-compact">
+                {battery.simulated
+                  ? 'Simulated (Test)'
+                  : battery.controllerConnected
+                  ? '24V LiFePO4 pack'
+                  : 'ESP32 disconnected'}
               </div>
             </div>
             <div className="metric-icon-badge">

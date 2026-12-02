@@ -83,38 +83,140 @@ public class Main {
     private static final Map<String, List<Destination>> FLOORS = new LinkedHashMap<>();
     static {
         FLOORS.put("6th Floor", List.of(
-                new Destination("Elevators", "Main Lift Bank", "elevator", "elevators"),
-                new Destination("Bathroom", "Accessible Restroom", "bathroom", "bathroom"),
-                new Destination("Lab Rooms", "Engineering Labs", "lab", "lab-rooms"),
-                new Destination("Door 1", "North Corridor", "door", "door-1")
+                new Destination("Elevators", "", "elevator", "elevators"),
+                new Destination("Room 645", "", "lab", "room-645"),
+                new Destination("Hallway 1", "", "hallway", "hallway-1"),
+                new Destination("Womens Bathroom", "", "bathroom", "womens-bathroom")
         ));
         FLOORS.put("Lobby", List.of(
-                new Destination("Elevators", "Ground Access", "elevator", "elevators"),
-                new Destination("Front Desk", "Reception & Check-In", "desk", "front-desk"),
-                new Destination("Restrooms", "Accessible Facilities", "bathroom", "restrooms"),
-                new Destination("Entrance", "Main Building Exit", "entrance", "entrance")
+                new Destination("Front Desk", "", "desk", "front-desk"),
+                new Destination("Elevators", "", "elevator", "lobby-elevators"),
+                new Destination("Lecture Room", "", "lecture", "lecture-room"),
+                new Destination("Common Area", "", "common", "common-area")
         ));
     }
 
-    // Battery calculations (2 x 12 V 50 Ah LiFePO4 in series)
-    private static final int PACK_BATTERIES = 2;
-    private static final double BATTERY_AH = 50;
-    private static final double DEMO_SOC = 0.82;
-    private static final double DEMO_AMPS = 2.4;
-    private static final double[][] LIFEPO4 = {
-            {0, 10.0}, {10, 12.5}, {20, 12.8}, {30, 12.9}, {40, 13.0},
-            {50, 13.0}, {60, 13.1}, {70, 13.2}, {80, 13.3}, {90, 13.4}, {100, 13.6}
-    };
+    // Dynamic battery telemetry model (shared by Home and Battery Information pages).
+    // Defaults to unavailable until live ESP32 ADS1115/MCP73871 telemetry is received.
+    private static final int SOC_UNKNOWN = 255;
 
-    private static double packVolts(double socPercent) {
-        for (int i = 1; i < LIFEPO4.length; i++) {
-            if (socPercent <= LIFEPO4[i][0]) {
-                double t = (socPercent - LIFEPO4[i - 1][0]) / (LIFEPO4[i][0] - LIFEPO4[i - 1][0]);
-                return PACK_BATTERIES * (LIFEPO4[i - 1][1] + t * (LIFEPO4[i][1] - LIFEPO4[i - 1][1]));
-            }
+    private static class BatteryTelemetry {
+        boolean controllerConnected = false;
+        boolean simulated = false;
+        boolean voltagesValid = false;
+        int driveMillivolts = -1;
+        int driveSocPercent = SOC_UNKNOWN; // 0..100 when validated; 255 / <0 = unavailable
+        int logicMillivolts = -1;
+        boolean chargerPresent = false;
+        boolean charging = false;
+        boolean chargeComplete = false;
+        boolean chargerFault = false;
+
+        void resetToUnavailable() {
+            controllerConnected = false;
+            simulated = false;
+            voltagesValid = false;
+            driveMillivolts = -1;
+            driveSocPercent = SOC_UNKNOWN;
+            logicMillivolts = -1;
+            chargerPresent = false;
+            charging = false;
+            chargeComplete = false;
+            chargerFault = false;
         }
-        return PACK_BATTERIES * LIFEPO4[LIFEPO4.length - 1][1];
+
+        void loadSimulatedSample() {
+            controllerConnected = true;
+            simulated = true;
+            voltagesValid = true;
+            driveMillivolts = 26420;       // 26.42 V simulated 24V LiFePO4 pack
+            driveSocPercent = SOC_UNKNOWN; // Kept unvalidated (never linearly estimated from voltage)
+            logicMillivolts = 3860;        // 3.86 V simulated logic cell (not regulated 5V rail)
+            chargerPresent = true;
+            charging = true;
+            chargeComplete = false;
+            chargerFault = false;
+        }
+
+        void applyEsp32Packet(
+                boolean connected,
+                boolean validVoltages,
+                int driveMv,
+                int driveSoc,
+                int logicMv,
+                boolean isChargerPresent,
+                boolean isCharging,
+                boolean isChargeComplete,
+                boolean isChargerFault
+        ) {
+            controllerConnected = connected;
+            simulated = false;
+            voltagesValid = connected && validVoltages;
+            driveMillivolts = (voltagesValid && driveMv >= 0) ? driveMv : -1;
+            driveSocPercent = (connected && driveSoc >= 0 && driveSoc <= 100) ? driveSoc : SOC_UNKNOWN;
+            logicMillivolts = (voltagesValid && logicMv >= 0) ? logicMv : -1;
+            chargerPresent = connected && isChargerPresent;
+            charging = connected && isCharging;
+            chargeComplete = connected && isChargeComplete;
+            chargerFault = connected && isChargerFault;
+        }
+
+        boolean hasValidDriveVoltage() {
+            return (controllerConnected || simulated) && voltagesValid && driveMillivolts >= 0;
+        }
+
+        boolean hasValidLogicVoltage() {
+            return (controllerConnected || simulated) && voltagesValid && logicMillivolts >= 0;
+        }
+
+        boolean hasValidDriveSoc() {
+            return (controllerConnected || simulated) && driveSocPercent >= 0 && driveSocPercent <= 100;
+        }
+
+        double millivoltsToVolts(int mv) {
+            return mv / 1000.0;
+        }
+
+        String formatDriveVoltage(String unavailableText) {
+            return hasValidDriveVoltage()
+                    ? String.format(Locale.US, "%.2f V", millivoltsToVolts(driveMillivolts))
+                    : unavailableText;
+        }
+
+        String formatLogicVoltage(String unavailableText) {
+            return hasValidLogicVoltage()
+                    ? String.format(Locale.US, "%.2f V", millivoltsToVolts(logicMillivolts))
+                    : unavailableText;
+        }
+
+        String formatDriveCharge(String unavailableText) {
+            return hasValidDriveSoc() ? driveSocPercent + "%" : unavailableText;
+        }
+
+        String formatChargingStatus() {
+            if (!controllerConnected && !simulated) {
+                return "Unavailable";
+            }
+            if (!voltagesValid) {
+                return "Unknown";
+            }
+            if (chargerFault) {
+                return "Fault";
+            }
+            if (chargeComplete) {
+                return "Complete";
+            }
+            if (charging) {
+                return "Charging";
+            }
+            if (!chargerPresent) {
+                return "Not Connected";
+            }
+            return "Unknown";
+        }
     }
+
+    private final BatteryTelemetry batteryData = new BatteryTelemetry();
 
     // Display scaling state (initialized dynamically from the primary screen device)
     private double uiScale = 1.0;
@@ -147,8 +249,28 @@ public class Main {
     private RoundedPanel homeReadyCard;
     private JTextArea homeReadyTitle;
     private JLabel homeReadyMeta;
+    private JLabel homeDriveChargeVal;
+    private JLabel homeDriveChargeSub;
+    private RingGaugeView homeDriveGauge;
+    private JLabel homeDriveVoltVal;
+    private JLabel homeDriveVoltSub;
     private JLabel homeContactNameLabel;
     private JLabel homeContactPhoneLabel;
+
+    // Battery Information page widgets
+    private StatusBannerPanel batteryBanner;
+    private JLabel batteryBannerTitle;
+    private JLabel batteryBannerSub;
+    private JButton batterySimToggleBtn;
+    private JLabel batteryEstChargeVal;
+    private JLabel batteryEstChargeSub;
+    private RingGaugeView batteryEstChargeGauge;
+    private JLabel batteryDriveVoltVal;
+    private JLabel batteryDriveVoltSub;
+    private JLabel batteryLogicVoltVal;
+    private JLabel batteryLogicVoltSub;
+    private JLabel batteryLogicChargeVal;
+    private JLabel batteryLogicChargeSub;
 
     // Travel widgets
     private String currentFloor = "6th Floor";
@@ -327,6 +449,7 @@ public class Main {
 
         showPage(PAGE_HOME);
         refreshTravelUI();
+        refreshBatteryUI();
         refreshHomeUI();
 
         // Map a standard decorated window cleanly onto the primary display first
@@ -562,7 +685,7 @@ public class Main {
         page.add(homeReadyCard);
         page.add(Box.createVerticalStrut(s(20)));
 
-        // 2. Compressed Battery Summary
+        // 2. Compressed Battery Summary (reads dynamically from shared batteryData)
         JPanel batteryHeader = new JPanel(new BorderLayout());
         batteryHeader.setOpaque(false);
         batteryHeader.setMaximumSize(new Dimension(Integer.MAX_VALUE, s(32)));
@@ -582,21 +705,20 @@ public class Main {
         page.add(batteryHeader);
         page.add(Box.createVerticalStrut(s(10)));
 
-        int chargePct = (int) Math.round(DEMO_SOC * 100);
-        int capAh = (int) Math.round(DEMO_SOC * BATTERY_AH);
-        String voltsStr = String.format(Locale.US, "%.1f V", packVolts(chargePct));
-        String hrsStr = String.format(Locale.US, "~%.1fh", (DEMO_SOC * BATTERY_AH) / DEMO_AMPS);
-
         JPanel summaryRow = new JPanel(new GridLayout(1, 2, s(12), 0));
         summaryRow.setOpaque(false);
         summaryRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, s(96)));
         summaryRow.setPreferredSize(new Dimension(screenWidth - s(32), s(96)));
         summaryRow.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        summaryRow.add(createCompactMetricCard("Charge", chargePct + "%",
-                capAh + "/" + (int) BATTERY_AH + " Ah · Good", new RingGaugeView(DEMO_SOC, s(42))));
-        summaryRow.add(createCompactMetricCard("Output", voltsStr,
-                String.format(Locale.US, "%.1f A · %s", DEMO_AMPS, hrsStr), new BoltBadgeView()));
+        homeDriveChargeVal = new JLabel("--");
+        homeDriveChargeSub = new JLabel("Unavailable");
+        homeDriveGauge = new RingGaugeView(-1.0, s(42));
+        summaryRow.add(createCompactMetricCard("Drive Battery", homeDriveChargeVal, homeDriveChargeSub, homeDriveGauge));
+
+        homeDriveVoltVal = new JLabel("-- V");
+        homeDriveVoltSub = new JLabel("ESP32 disconnected");
+        summaryRow.add(createCompactMetricCard("Drive Voltage", homeDriveVoltVal, homeDriveVoltSub, new BoltBadgeView()));
 
         page.add(summaryRow);
         page.add(Box.createVerticalStrut(s(20)));
@@ -644,7 +766,7 @@ public class Main {
         return page;
     }
 
-    private JPanel createCompactMetricCard(String label, String val, String sub, JComponent rightGraphic) {
+    private JPanel createCompactMetricCard(String label, JLabel valLabel, JLabel subLabel, JComponent rightGraphic) {
         RoundedPanel card = new RoundedPanel(s(18), SURFACE, BORDER, new BorderLayout(s(8), 0));
         card.setBorder(scaledBorder(12, 14, 12, 14));
 
@@ -656,19 +778,17 @@ public class Main {
         l.setFont(uiFont(Font.BOLD, 12));
         l.setForeground(TEXT_MUTED);
 
-        JLabel v = new JLabel(val);
-        v.setFont(uiFont(Font.BOLD, 22));
-        v.setForeground(TEXT_PRIMARY);
+        valLabel.setFont(uiFont(Font.BOLD, 21));
+        valLabel.setForeground(TEXT_PRIMARY);
 
-        JLabel sLbl = new JLabel(sub);
-        sLbl.setFont(uiFont(Font.PLAIN, 12));
-        sLbl.setForeground(TEXT_SECONDARY);
+        subLabel.setFont(uiFont(Font.PLAIN, 12));
+        subLabel.setForeground(TEXT_SECONDARY);
 
         info.add(l);
         info.add(Box.createVerticalStrut(s(2)));
-        info.add(v);
+        info.add(valLabel);
         info.add(Box.createVerticalStrut(s(2)));
-        info.add(sLbl);
+        info.add(subLabel);
 
         card.add(info, BorderLayout.CENTER);
         card.add(rightGraphic, BorderLayout.EAST);
@@ -692,6 +812,8 @@ public class Main {
         String ecP = emergencyPhone.trim();
         homeContactNameLabel.setText(ecN.isEmpty() ? "No emergency contact set" : ecN);
         homeContactPhoneLabel.setText(ecP.isEmpty() ? "Tap to add contact info in Settings" : ecP);
+
+        refreshBatteryUI();
     }
 
     // ============================================================
@@ -748,8 +870,8 @@ public class Main {
 
         JPanel whitespaceSpacer = new JPanel();
         whitespaceSpacer.setOpaque(false);
-        whitespaceSpacer.setMaximumSize(new Dimension(Integer.MAX_VALUE, s(76)));
-        whitespaceSpacer.setPreferredSize(new Dimension(screenWidth - s(32), s(76)));
+        whitespaceSpacer.setMaximumSize(new Dimension(Integer.MAX_VALUE, s(44)));
+        whitespaceSpacer.setPreferredSize(new Dimension(screenWidth - s(32), s(44)));
         whitespaceSpacer.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         StopButton stopBtn = new StopButton();
@@ -847,8 +969,32 @@ public class Main {
     }
 
     // ============================================================
-    // BATTERY PAGE (2x2 Battery Information grid)
+    // BATTERY PAGE (Drive Battery + Logic Battery Supply)
     // ============================================================
+
+    /**
+     * Future ESP32/ROS2 telemetry hook: safe to call from any thread.
+     * Converts drive & logic mV readings on display and leaves unvalidated SoC (255) as Unavailable.
+     */
+    public void updateFromEsp32(
+            boolean connected,
+            boolean validVoltages,
+            int driveMv,
+            int driveSocPercent,
+            int logicMv,
+            boolean chargerPresent,
+            boolean charging,
+            boolean chargeComplete,
+            boolean chargerFault
+    ) {
+        SwingUtilities.invokeLater(() -> {
+            batteryData.applyEsp32Packet(
+                    connected, validVoltages, driveMv, driveSocPercent, logicMv,
+                    chargerPresent, charging, chargeComplete, chargerFault
+            );
+            refreshBatteryUI();
+        });
+    }
 
     private JPanel createBatteryPage() {
         JPanel page = new JPanel();
@@ -856,36 +1002,217 @@ public class Main {
         page.setBackground(BG_CANVAS);
         page.setBorder(scaledBorder(18, 16, 18, 16));
 
-        page.add(sectionHeading("Battery Information"));
-        page.add(Box.createVerticalStrut(s(14)));
+        JPanel headingRow = new JPanel(new BorderLayout());
+        headingRow.setOpaque(false);
+        headingRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, s(34)));
+        headingRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+        headingRow.add(sectionHeading("Battery Information"), BorderLayout.WEST);
 
-        int chargePct = (int) Math.round(DEMO_SOC * 100);
-        int capAh = (int) Math.round(DEMO_SOC * BATTERY_AH);
-        String voltsStr = String.format(Locale.US, "%.1f V", packVolts(chargePct));
-        String ampsStr = String.format(Locale.US, "%.1f A", DEMO_AMPS);
-        String hrsStr = String.format(Locale.US, "~%.1f hrs est. runtime", (DEMO_SOC * BATTERY_AH) / DEMO_AMPS);
+        batterySimToggleBtn = new JButton("Test Simulation: Off");
+        batterySimToggleBtn.setFont(uiFont(Font.BOLD, 12));
+        batterySimToggleBtn.setForeground(BRAND_BLUE);
+        batterySimToggleBtn.setContentAreaFilled(false);
+        batterySimToggleBtn.setBorderPainted(false);
+        batterySimToggleBtn.setFocusPainted(false);
+        batterySimToggleBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        batterySimToggleBtn.addActionListener(e -> toggleBatterySimulation());
+        headingRow.add(batterySimToggleBtn, BorderLayout.EAST);
 
-        JPanel grid = new JPanel(new GridLayout(2, 2, s(14), s(14)));
-        grid.setOpaque(false);
-        grid.setMaximumSize(new Dimension(Integer.MAX_VALUE, s(340)));
-        grid.setPreferredSize(new Dimension(screenWidth - s(32), s(340)));
-        grid.setAlignmentX(Component.LEFT_ALIGNMENT);
+        page.add(headingRow);
+        page.add(Box.createVerticalStrut(s(10)));
 
-        grid.add(createBatteryInfoCard("State of Charge", chargePct + "%", "Good health",
-                new RingGaugeView(DEMO_SOC, s(52))));
-        grid.add(createBatteryInfoCard("Usable Capacity", capAh + " / " + (int) BATTERY_AH + " Ah",
-                "LGECOLFP 50 Ah BMS", null));
-        grid.add(createBatteryInfoCard("Pack Voltage", voltsStr, "24V LiFePO4 pack", null));
-        grid.add(createBatteryInfoCard("Current Draw", ampsStr, hrsStr, null));
+        // Controller connection & telemetry validity banner
+        batteryBanner = new StatusBannerPanel();
+        batteryBanner.setBorder(scaledBorder(12, 14, 12, 14));
+        batteryBanner.setMaximumSize(new Dimension(Integer.MAX_VALUE, s(62)));
+        batteryBanner.setPreferredSize(new Dimension(screenWidth - s(32), s(62)));
+        batteryBanner.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        page.add(grid);
+        JPanel bannerStack = new JPanel();
+        bannerStack.setOpaque(false);
+        bannerStack.setLayout(new BoxLayout(bannerStack, BoxLayout.Y_AXIS));
+        batteryBannerTitle = new JLabel("ESP32 Controller Disconnected");
+        batteryBannerTitle.setFont(uiFont(Font.BOLD, 14));
+        batteryBannerSub = new JLabel("Live ADS1115 & charger telemetry unavailable");
+        batteryBannerSub.setFont(uiFont(Font.PLAIN, 12));
+        bannerStack.add(batteryBannerTitle);
+        bannerStack.add(Box.createVerticalStrut(s(2)));
+        bannerStack.add(batteryBannerSub);
+        batteryBanner.add(bannerStack, BorderLayout.CENTER);
+
+        page.add(batteryBanner);
+        page.add(Box.createVerticalStrut(s(16)));
+
+        // Section 1: Drive Battery (24V LiFePO4 Pack)
+        page.add(sectionSubHeading("Drive Battery (24V Pack)"));
+        page.add(Box.createVerticalStrut(s(8)));
+
+        JPanel driveGrid = new JPanel(new GridLayout(1, 2, s(12), 0));
+        driveGrid.setOpaque(false);
+        driveGrid.setMaximumSize(new Dimension(Integer.MAX_VALUE, s(148)));
+        driveGrid.setPreferredSize(new Dimension(screenWidth - s(32), s(148)));
+        driveGrid.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        batteryEstChargeVal = new JLabel("Unavailable");
+        batteryEstChargeSub = new JLabel("Waiting for validated SoC");
+        batteryEstChargeGauge = new RingGaugeView(-1.0, s(48));
+        driveGrid.add(createBatteryInfoCard(
+                "Estimated Battery Charge",
+                batteryEstChargeVal,
+                batteryEstChargeSub,
+                batteryEstChargeGauge
+        ));
+
+        batteryDriveVoltVal = new JLabel("Unavailable");
+        batteryDriveVoltSub = new JLabel("24V LiFePO4 pack");
+        driveGrid.add(createBatteryInfoCard(
+                "Drive Pack Voltage",
+                batteryDriveVoltVal,
+                batteryDriveVoltSub,
+                null
+        ));
+
+        page.add(driveGrid);
+        page.add(Box.createVerticalStrut(s(18)));
+
+        // Section 2: Logic Battery (Separate Cell Supply)
+        page.add(sectionSubHeading("Logic Battery (Cell Supply)"));
+        page.add(Box.createVerticalStrut(s(8)));
+
+        JPanel logicGrid = new JPanel(new GridLayout(1, 2, s(12), 0));
+        logicGrid.setOpaque(false);
+        logicGrid.setMaximumSize(new Dimension(Integer.MAX_VALUE, s(148)));
+        logicGrid.setPreferredSize(new Dimension(screenWidth - s(32), s(148)));
+        logicGrid.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        batteryLogicVoltVal = new JLabel("Unavailable");
+        batteryLogicVoltSub = new JLabel("Cell voltage (not 5V rail)");
+        logicGrid.add(createBatteryInfoCard(
+                "Logic Cell Voltage",
+                batteryLogicVoltVal,
+                batteryLogicVoltSub,
+                null
+        ));
+
+        batteryLogicChargeVal = new JLabel("Unavailable");
+        batteryLogicChargeSub = new JLabel("MCP73871 logic charger");
+        logicGrid.add(createBatteryInfoCard(
+                "Charging Status",
+                batteryLogicChargeVal,
+                batteryLogicChargeSub,
+                null
+        ));
+
+        page.add(logicGrid);
         page.add(Box.createVerticalGlue());
         return page;
     }
 
-    private JPanel createBatteryInfoCard(String title, String value, String sub, JComponent accessory) {
+    private void toggleBatterySimulation() {
+        if (batteryData.simulated) {
+            batteryData.resetToUnavailable();
+        } else {
+            batteryData.loadSimulatedSample();
+        }
+        refreshBatteryUI();
+    }
+
+    private void refreshBatteryUI() {
+        boolean sim = batteryData.simulated;
+        boolean conn = batteryData.controllerConnected;
+
+        String driveChargeShort = batteryData.formatDriveCharge("--");
+        String driveChargeLong = batteryData.formatDriveCharge("Unavailable");
+        String driveVoltsShort = batteryData.formatDriveVoltage("-- V");
+        String driveVoltsLong = batteryData.formatDriveVoltage("Unavailable");
+        String logicVoltsLong = batteryData.formatLogicVoltage("Unavailable");
+        String chargingStatus = batteryData.formatChargingStatus();
+
+        double socFraction = batteryData.hasValidDriveSoc()
+                ? (batteryData.driveSocPercent / 100.0)
+                : -1.0;
+
+        // Sync Home Page Battery Summary from the same batteryData source
+        if (homeDriveChargeVal != null) {
+            homeDriveChargeVal.setText(driveChargeShort);
+            homeDriveChargeSub.setText(sim ? "Simulated · Unvalidated" : (conn ? "Drive battery" : "Unavailable"));
+            homeDriveGauge.setSoc(socFraction);
+        }
+        if (homeDriveVoltVal != null) {
+            homeDriveVoltVal.setText(driveVoltsShort);
+            homeDriveVoltSub.setText(sim ? "Simulated (Test)" : (conn ? "24V LiFePO4 pack" : "ESP32 disconnected"));
+        }
+
+        // Sync Battery Information Page
+        if (batteryBanner != null) {
+            if (sim) {
+                batteryBanner.setColors(BRAND_BLUE_SOFT, BRAND_BLUE);
+                batteryBannerTitle.setForeground(BRAND_NAVY);
+                batteryBannerSub.setForeground(BRAND_BLUE);
+                batteryBannerTitle.setText("SIMULATED TEST DATA (Not live ESP32)");
+                batteryBannerSub.setText("Showing mock ADS1115 mV & charger flags for UI testing");
+                batterySimToggleBtn.setText("Test Simulation: On");
+            } else if (conn && batteryData.voltagesValid) {
+                batteryBanner.setColors(HEALTH_GREEN_SOFT, HEALTH_GREEN);
+                batteryBannerTitle.setForeground(HEALTH_GREEN_TEXT);
+                batteryBannerSub.setForeground(TEXT_SECONDARY);
+                batteryBannerTitle.setText("ESP32 Controller Connected");
+                batteryBannerSub.setText("Live ADS1115 & MCP73871 telemetry valid");
+                batterySimToggleBtn.setText("Test Simulation: Off");
+            } else if (conn) {
+                batteryBanner.setColors(SURFACE_SUBTLE, BORDER);
+                batteryBannerTitle.setForeground(TEXT_PRIMARY);
+                batteryBannerSub.setForeground(TEXT_SECONDARY);
+                batteryBannerTitle.setText("ESP32 Connected · Telemetry Stale");
+                batteryBannerSub.setText("Waiting for valid ADC & charger readings");
+                batterySimToggleBtn.setText("Test Simulation: Off");
+            } else {
+                batteryBanner.setColors(SURFACE, BORDER);
+                batteryBannerTitle.setForeground(TEXT_PRIMARY);
+                batteryBannerSub.setForeground(TEXT_SECONDARY);
+                batteryBannerTitle.setText("ESP32 Controller Disconnected");
+                batteryBannerSub.setText("Live battery measurements unavailable");
+                batterySimToggleBtn.setText("Test Simulation: Off");
+            }
+        }
+
+        if (batteryEstChargeVal != null) {
+            batteryEstChargeVal.setText(driveChargeLong);
+            batteryEstChargeVal.setFont(uiFont(Font.BOLD, batteryData.hasValidDriveSoc() ? 24 : 20));
+            batteryEstChargeSub.setText(sim
+                    ? "Simulated · SoC unvalidated"
+                    : (batteryData.hasValidDriveSoc() ? "Validated drive estimate" : "Waiting for validated SoC"));
+            batteryEstChargeGauge.setSoc(socFraction);
+        }
+
+        if (batteryDriveVoltVal != null) {
+            batteryDriveVoltVal.setText(driveVoltsLong);
+            batteryDriveVoltVal.setFont(uiFont(Font.BOLD, batteryData.hasValidDriveVoltage() ? 24 : 20));
+            batteryDriveVoltSub.setText(sim
+                    ? "Simulated 24V pack (mV/1000)"
+                    : "24V LiFePO4 pack · ADS1115");
+        }
+
+        if (batteryLogicVoltVal != null) {
+            batteryLogicVoltVal.setText(logicVoltsLong);
+            batteryLogicVoltVal.setFont(uiFont(Font.BOLD, batteryData.hasValidLogicVoltage() ? 24 : 20));
+            batteryLogicVoltSub.setText(sim
+                    ? "Simulated cell (not 5V rail)"
+                    : "Cell voltage (not 5V rail)");
+        }
+
+        if (batteryLogicChargeVal != null) {
+            batteryLogicChargeVal.setText(chargingStatus);
+            batteryLogicChargeVal.setFont(uiFont(Font.BOLD, 20));
+            batteryLogicChargeSub.setText(sim
+                    ? "Simulated MCP73871 status"
+                    : "MCP73871 logic charger");
+        }
+    }
+
+    private JPanel createBatteryInfoCard(String title, JLabel valLabel, JLabel subLabel, JComponent accessory) {
         RoundedPanel card = new RoundedPanel(s(20), SURFACE, BORDER, new BorderLayout(s(8), s(10)));
-        card.setBorder(scaledBorder(18, 16, 18, 16));
+        card.setBorder(scaledBorder(16, 16, 16, 16));
 
         JLabel titleLbl = new JLabel(title);
         titleLbl.setFont(uiFont(Font.BOLD, 13));
@@ -898,16 +1225,14 @@ public class Main {
         JPanel valWrap = new JPanel();
         valWrap.setOpaque(false);
         valWrap.setLayout(new BoxLayout(valWrap, BoxLayout.Y_AXIS));
-        JLabel v = new JLabel(value);
-        v.setFont(uiFont(Font.BOLD, 26));
-        v.setForeground(TEXT_PRIMARY);
-        JLabel sLbl = new JLabel(sub);
-        sLbl.setFont(uiFont(Font.PLAIN, 12));
-        sLbl.setForeground(TEXT_SECONDARY);
+        valLabel.setFont(uiFont(Font.BOLD, 20));
+        valLabel.setForeground(TEXT_PRIMARY);
+        subLabel.setFont(uiFont(Font.PLAIN, 12));
+        subLabel.setForeground(TEXT_SECONDARY);
         valWrap.add(Box.createVerticalGlue());
-        valWrap.add(v);
+        valWrap.add(valLabel);
         valWrap.add(Box.createVerticalStrut(s(4)));
-        valWrap.add(sLbl);
+        valWrap.add(subLabel);
 
         bottom.add(valWrap, BorderLayout.CENTER);
         if (accessory != null) {
@@ -1093,6 +1418,34 @@ public class Main {
         protected void paintComponent(Graphics g0) {
             Graphics2D g = smooth(g0);
             RoundRectangle2D r = new RoundRectangle2D.Double(0.5, 0.5, getWidth() - 1, getHeight() - 1, radius, radius);
+            g.setColor(fill);
+            g.fill(r);
+            g.setColor(stroke);
+            g.draw(r);
+            g.dispose();
+        }
+    }
+
+    private class StatusBannerPanel extends JPanel {
+        private Color fill = SURFACE;
+        private Color stroke = BORDER;
+
+        StatusBannerPanel() {
+            super(new BorderLayout());
+            setOpaque(false);
+        }
+
+        void setColors(Color fill, Color stroke) {
+            this.fill = fill;
+            this.stroke = stroke;
+            repaint();
+        }
+
+        @Override
+        protected void paintComponent(Graphics g0) {
+            Graphics2D g = smooth(g0);
+            int rPx = s(16);
+            RoundRectangle2D r = new RoundRectangle2D.Double(0.5, 0.5, getWidth() - 1, getHeight() - 1, rPx, rPx);
             g.setColor(fill);
             g.fill(r);
             g.setColor(stroke);
@@ -1351,12 +1704,12 @@ public class Main {
             g.drawString(badge, w - s(16) - bm.stringWidth(badge), s(24));
 
             // Large centered placeholder / photo area with generous whitespace margins
-            int padX = s(28);
-            int topY = s(38);
+            int padX = s(24);
+            int topY = s(34);
             int bottomReserved = s(56);
-            int maxBoxH = Math.max(s(48), h - topY - bottomReserved);
+            int maxBoxH = Math.max(s(44), h - topY - bottomReserved);
             int boxW = Math.max(s(64), w - padX * 2);
-            int boxH = Math.min(maxBoxH, (int) Math.round(boxW * 0.72));
+            int boxH = Math.min(maxBoxH, (int) Math.round(boxW * 0.68));
             int boxX = (w - boxW) / 2;
             int boxY = topY + (maxBoxH - boxH) / 2;
             int imgRad = s(14);
@@ -1390,11 +1743,18 @@ public class Main {
             g.setStroke(new BasicStroke(sf(1.2f)));
             g.draw(imgBox);
 
-            // Centered destination name with generous bottom whitespace
-            g.setFont(uiFont(Font.BOLD, 16));
-            g.setColor(TEXT_PRIMARY);
+            // Centered destination name with generous bottom whitespace and auto-fit font sizing
+            int fontSize = 15;
+            g.setFont(uiFont(Font.BOLD, fontSize));
             FontMetrics nm = g.getFontMetrics();
-            g.drawString(dest.name, (w - nm.stringWidth(dest.name)) / 2, h - s(24));
+            int maxTextW = w - s(24);
+            while (nm.stringWidth(dest.name) > maxTextW && fontSize > 12) {
+                fontSize--;
+                g.setFont(uiFont(Font.BOLD, fontSize));
+                nm = g.getFontMetrics();
+            }
+            g.setColor(TEXT_PRIMARY);
+            g.drawString(dest.name, (w - nm.stringWidth(dest.name)) / 2, h - s(22));
             g.dispose();
         }
 
@@ -1405,14 +1765,11 @@ public class Main {
 
             switch (kind) {
                 case "elevator": {
-                    // Up / down arrows inside lift frame
                     g.draw(new RoundRectangle2D.Double(cx - r * 0.85, cy - r * 0.85, r * 1.7, r * 1.7, r * 0.35, r * 0.35));
-                    // Up arrow (left)
                     double lx = cx - r * 0.32;
                     g.draw(new Line2D.Double(lx, cy + r * 0.38, lx, cy - r * 0.38));
                     g.draw(new Line2D.Double(lx - r * 0.22, cy - r * 0.14, lx, cy - r * 0.38));
                     g.draw(new Line2D.Double(lx + r * 0.22, cy - r * 0.14, lx, cy - r * 0.38));
-                    // Down arrow (right)
                     double rx = cx + r * 0.32;
                     g.draw(new Line2D.Double(rx, cy - r * 0.38, rx, cy + r * 0.38));
                     g.draw(new Line2D.Double(rx - r * 0.22, cy + r * 0.14, rx, cy + r * 0.38));
@@ -1420,7 +1777,6 @@ public class Main {
                     break;
                 }
                 case "bathroom": {
-                    // Accessible / restroom emblem
                     g.draw(new RoundRectangle2D.Double(cx - r * 0.85, cy - r * 0.85, r * 1.7, r * 1.7, r * 0.35, r * 0.35));
                     g.fill(new Ellipse2D.Double(cx - r * 0.18, cy - r * 0.56, r * 0.36, r * 0.36));
                     g.draw(new Line2D.Double(cx, cy - r * 0.14, cx, cy + r * 0.28));
@@ -1430,7 +1786,6 @@ public class Main {
                     break;
                 }
                 case "lab": {
-                    // Erlenmeyer flask
                     Path2D flask = new Path2D.Double();
                     flask.moveTo(cx - r * 0.25, cy - r * 0.72);
                     flask.lineTo(cx + r * 0.25, cy - r * 0.72);
@@ -1444,15 +1799,30 @@ public class Main {
                     g.draw(new Line2D.Double(cx - r * 0.45, cy + r * 0.28, cx + r * 0.45, cy + r * 0.28));
                     break;
                 }
+                case "lecture": {
+                    // Presentation / whiteboard screen
+                    g.draw(new RoundRectangle2D.Double(cx - r * 0.85, cy - r * 0.68, r * 1.7, r * 1.1, r * 0.18, r * 0.18));
+                    g.draw(new Line2D.Double(cx - r * 0.42, cy - r * 0.28, cx + r * 0.42, cy - r * 0.28));
+                    g.draw(new Line2D.Double(cx - r * 0.42, cy + r * 0.04, cx + r * 0.22, cy + r * 0.04));
+                    g.draw(new Line2D.Double(cx, cy + r * 0.42, cx - r * 0.35, cy + r * 0.78));
+                    g.draw(new Line2D.Double(cx, cy + r * 0.42, cx + r * 0.35, cy + r * 0.78));
+                    break;
+                }
+                case "common": {
+                    // Shared lounge / seating area
+                    g.draw(new RoundRectangle2D.Double(cx - r * 0.85, cy - r * 0.42, r * 1.7, r * 0.78, r * 0.24, r * 0.24));
+                    g.draw(new Line2D.Double(cx - r * 0.62, cy + r * 0.36, cx - r * 0.62, cy + r * 0.64));
+                    g.draw(new Line2D.Double(cx + r * 0.62, cy + r * 0.36, cx + r * 0.62, cy + r * 0.64));
+                    g.draw(new Line2D.Double(cx - r * 0.42, cy - r * 0.12, cx + r * 0.42, cy - r * 0.12));
+                    break;
+                }
                 case "desk": {
-                    // Reception / info desk
                     g.draw(new Ellipse2D.Double(cx - r * 0.80, cy - r * 0.80, r * 1.6, r * 1.6));
                     g.fill(new Ellipse2D.Double(cx - r * 0.08, cy - r * 0.45, r * 0.16, r * 0.16));
                     g.draw(new Line2D.Double(cx, cy - r * 0.12, cx, cy + r * 0.42));
                     break;
                 }
                 default: {
-                    // Door / entrance
                     g.draw(new RoundRectangle2D.Double(cx - r * 0.55, cy - r * 0.82, r * 1.1, r * 1.64, r * 0.18, r * 0.18));
                     g.fill(new Ellipse2D.Double(cx + r * 0.22, cy - r * 0.06, r * 0.16, r * 0.16));
                     break;
@@ -1567,7 +1937,7 @@ public class Main {
     }
 
     private class RingGaugeView extends JComponent {
-        private final double soc;
+        private double soc;
         private final int size;
 
         RingGaugeView(double soc, int size) {
@@ -1579,6 +1949,11 @@ public class Main {
             setMaximumSize(d);
         }
 
+        void setSoc(double soc) {
+            this.soc = soc;
+            repaint();
+        }
+
         @Override
         protected void paintComponent(Graphics g0) {
             Graphics2D g = smooth(g0);
@@ -1587,8 +1962,10 @@ public class Main {
             g.setStroke(new BasicStroke(sf(5f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
             g.setColor(BORDER);
             g.draw(new Arc2D.Double(pad, pad, d, d, 0, 360, Arc2D.OPEN));
-            g.setColor(HEALTH_GREEN);
-            g.draw(new Arc2D.Double(pad, pad, d, d, 90, -360 * soc, Arc2D.OPEN));
+            if (soc >= 0.0 && soc <= 1.0) {
+                g.setColor(HEALTH_GREEN);
+                g.draw(new Arc2D.Double(pad, pad, d, d, 90, -360 * soc, Arc2D.OPEN));
+            }
             g.dispose();
         }
     }

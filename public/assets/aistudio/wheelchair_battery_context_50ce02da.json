@@ -1,0 +1,231 @@
+{
+  "project": "Autonomous indoor wheelchair retrofit - senior design",
+  "context_scope": "Project handoff for Gemini, with current work restricted to Battery Information page. Not a full conversation transcript.",
+  "hardware": {
+    "main_computer": "Raspberry Pi 5, Ubuntu 24.04, ROS2 Jazzy",
+    "low_level_controller": "Seeed XIAO ESP32-S3",
+    "motor_controller": "Sabertooth 2x32",
+    "display": "Raspberry Pi touchscreen; preserve existing fullscreen behavior",
+    "navigation_sensors": [
+      "LiDAR",
+      "Intel RealSense D456"
+    ],
+    "ultrasonic_count_planned": 8,
+    "drive_battery": {
+      "series_batteries": 2,
+      "nominal_pack_v": 24,
+      "chemistry": "LiFePO4, reported",
+      "rated_ah": 50,
+      "capacity_note": "50 Ah is the existing app assumption; verify battery nameplates."
+    },
+    "logic_battery": "Separate supply; verify actual cell chemistry, voltage and power topology from schematic. Cell voltage is not the regulated 5 V rail."
+  },
+  "application": {
+    "framework": "Java Swing",
+    "repository": "Wheelchair_UI",
+    "existing_pages": [
+      "Home",
+      "Travel",
+      "Battery",
+      "Settings"
+    ],
+    "constraints": [
+      "Preserve existing layout, styling and navigation",
+      "Inspect Main.java and any existing ESP32Comm.java before adding or replacing classes",
+      "Do not rewrite the entire application",
+      "Support Linux and touchscreen fullscreen",
+      "Do not command movement in UI-only tests"
+    ],
+    "implementation_priority": [
+      "Battery Information page only for now; all other work deferred."
+    ]
+  },
+  "battery_monitoring": {
+    "reported_existing_hardware": [
+      "ADS1115",
+      "Drive and logic battery voltage dividers",
+      "MCP73871 logic battery charger and status signals"
+    ],
+    "reported_firmware": {
+      "module": "io_battery",
+      "drive_voltage_formula": "V_ADC * 113 / 13",
+      "logic_voltage_formula": "V_ADC * 430 / 330",
+      "soc_unknown": "UINT8_MAX (255), verify in source"
+    },
+    "verification_note": "io_battery.c, io_battery.h and comms.h verified in uploaded project.zip; Main.java verified in Wheelchair_UI-main.zip. Physical PCB current sensing and latest board revision not independently audited for this handoff. Confirm ADC supply and maximum input voltage before hardware testing.",
+    "keep": [
+      "Drive pack voltage",
+      "Estimated state of charge, unavailable until validated"
+    ],
+    "add": [
+      "Logic battery voltage",
+      "Logic battery charging status",
+      "Controller connection and telemetry validity"
+    ],
+    "remove_or_hide": [
+      "Usable capacity",
+      "Battery health",
+      "Battery current",
+      "Estimated runtime"
+    ],
+    "calculations": {
+      "volts_from_millivolts": "mV / 1000.0",
+      "soc": "No reliable method validated. Voltage-based estimate only after battery-specific calibration; LiFePO4 plateau and load effects limit accuracy. Coulomb counting requires measured pack current and initialization, not established in current hardware.",
+      "series_capacity": "Series voltages add; Ah capacity remains that of one matched battery.",
+      "motor_current_warning": "Do not add Sabertooth channel currents and label the result battery current."
+    },
+    "data_policy": "Show unavailable for missing, invalid or stale data; clearly label simulation. No fabricated live values. Do not interpret unknown SoC as 255 percent.",
+    "verified_firmware_fields": {
+      "logic_mv": "uint16_t, mV",
+      "drive_mv": "uint16_t, mV",
+      "voltages_valid": "bool, both ADC reads succeeded",
+      "logic_soc": "uint8_t, 255 unknown",
+      "drive_soc": "uint8_t, 255 unknown",
+      "charger_present": "bool",
+      "charging": "bool",
+      "charge_complete": "bool",
+      "charger_fault": "bool"
+    },
+    "verified_ui": {
+      "file": "java-swing/Main.java",
+      "demo_constants": {
+        "PACK_BATTERIES": 2,
+        "BATTERY_AH": 50,
+        "DEMO_SOC": 0.82,
+        "DEMO_AMPS": 2.4
+      },
+      "existing_battery_cards": [
+        "State of Charge",
+        "Usable Capacity",
+        "Pack Voltage",
+        "Current Draw"
+      ],
+      "home_summary_note": "Home also uses demo constants; do not delete shared definitions or change Home in this task. Flag the remaining simulated Home summary for later correction."
+    },
+    "telemetry_gap": "Verified comms.h v1 esp_status_t has batt_mv, batt_ma, batt_soc, batt_flags and no explicit separate logic_mv field. io_battery status is not the wire format. Do not assume both voltages or charger flags are already transmitted. Future protocol mapping must be coordinated; do not edit firmware now.",
+    "ui_requirements": [
+      "Preserve styling and current navigation.",
+      "Use a small dynamic battery model or existing equivalent; do not fabricate live measurements.",
+      "Display estimated drive battery charge as Unavailable until validated.",
+      "Display drive voltage and logic cell voltage when valid; distinguish logic cell from regulated 5 V rail.",
+      "Show logic charging status only when fresh and valid: charging, complete, fault, not connected or unknown as appropriate.",
+      "Do not display current, runtime, usable Ah or health in Battery page.",
+      "Missing/stale data must not appear as zero or as a full/empty gauge.",
+      "Mock data optional and explicitly labeled; default to unavailable.",
+      "Do not open a new serial connection as part of this UI-only change."
+    ]
+  },
+  "navigation": {
+    "demo_area": "Engineering building sixth floor, limited hallway area",
+    "map": "Pre-saved LiDAR SLAM map for internal localization and planning; no map displayed in app",
+    "map_frame_proposed": "map",
+    "fixed_destination_options": true,
+    "destination_config_proposed": "destinations.json",
+    "yaw_units_proposed": "radians",
+    "coordinate_units_proposed": "meters",
+    "destinations": [
+      {
+        "id": "elevators",
+        "name": "Elevators",
+        "image": "elevators.jpg",
+        "x": null,
+        "y": null,
+        "yaw": null
+      },
+      {
+        "id": "restroom",
+        "name": "Restroom",
+        "image": "restroom.jpg",
+        "x": null,
+        "y": null,
+        "yaw": null
+      },
+      {
+        "id": "room_1",
+        "name": "Room 1",
+        "image": "room_1.jpg",
+        "x": null,
+        "y": null,
+        "yaw": null
+      },
+      {
+        "id": "room_2",
+        "name": "Room 2",
+        "image": "room_2.jpg",
+        "x": null,
+        "y": null,
+        "yaw": null
+      },
+      {
+        "id": "room_3",
+        "name": "Room 3",
+        "image": "room_3.jpg",
+        "x": null,
+        "y": null,
+        "yaw": null
+      },
+      {
+        "id": "hallway_corner",
+        "name": "Hallway Corner",
+        "image": "hallway_corner.jpg",
+        "x": null,
+        "y": null,
+        "yaw": null
+      }
+    ],
+    "constraints": [
+      "Actual room numbers, photographs and map coordinates pending",
+      "Never treat null coordinates as zero or send an unresolved navigation goal",
+      "Use accessible approach poses and validate them in the saved map",
+      "Show selection, navigation status, arrival and fault information",
+      "ROS2 Nav2 goal interface to be integrated later"
+    ],
+    "current_action": "Deferred. User will inspect photos on Raspberry Pi before changing destination page."
+  },
+  "esp32_communication": {
+    "primary_link": "USB serial between ESP32 and Pi; typically /dev/ttyACM0, verify enumeration",
+    "host_baud_reported": 115200,
+    "bench_test": "One ultrasonic sensor, text telemetry over USB, without motors or drive batteries",
+    "final_protocol": "Existing structured binary protocol; inspect comms.h and comms.c for exact packet framing and checksum before implementation",
+    "reported_fields": [
+      "batt_mv",
+      "batt_ma",
+      "batt_soc",
+      "batt_flags"
+    ],
+    "serial_ownership": "One process reads/writes the physical serial port; distribute data to ROS2 and UI through an agreed interface",
+    "ultrasonic_architecture": "Sensors connect to ESP32; proposed four local protective-stop sensors and four ROS navigation sensors. Final orientations, timing, thresholds and fault handling require validation.",
+    "ui_status_examples": [
+      "Controller disconnected",
+      "Obstacle detected",
+      "Wheelchair stopped",
+      "Navigating",
+      "Destination reached"
+    ],
+    "safety": "Local protective stopping independent of Pi/UI; independent hardware E-stop remains required. Missing/stale sensor or link data must be handled by validated fail-safe logic. App warning is not a safety controller."
+  },
+  "sabertooth_status": {
+    "describe_usb": "Previously reported working",
+    "esp32_uart_baud_reported": 9600,
+    "diagnostic_readback": "Unresolved: raw UART debug showed zero received bytes for battery, current and temperature requests",
+    "scope": "Do not block UI development on motor diagnostic troubleshooting; no live motor telemetry until validated."
+  },
+  "current_task_scope": {
+    "edit_now": [
+      "Java Battery Information page",
+      "Minimal battery model or UI update hooks as necessary"
+    ],
+    "do_not_edit_yet": [
+      "Home page (flag existing demo values for later)",
+      "Destination selection or configuration",
+      "Photos",
+      "ESP32 firmware",
+      "ROS2 packages",
+      "Ultrasonic communication",
+      "Motor control",
+      "KiCad files",
+      "New serial reader"
+    ],
+    "workflow": "Gemini created the existing app. Inspect current repo, preserve existing design, explain targeted files and changes, implement and test Battery page only. User will inspect photos on Pi separately."
+  }
+}

@@ -1,13 +1,14 @@
 import React from 'react';
 import {
+  Armchair,
   ArrowUpDown,
   Bath,
-  Coffee,
-  Compass,
   DoorOpen,
   FlaskConical,
   Info,
   MapPin,
+  MoveRight,
+  Presentation,
 } from 'lucide-react';
 import {
   FLOOR_NAMES,
@@ -35,12 +36,14 @@ function getRoomIcon(kind: Room['kind']) {
       return <Bath size={32} />;
     case 'lab':
       return <FlaskConical size={32} />;
-    case 'cafe':
-      return <Coffee size={32} />;
+    case 'hallway':
+      return <MoveRight size={32} />;
     case 'desk':
       return <Info size={32} />;
-    case 'exhibit':
-      return <Compass size={32} />;
+    case 'lecture':
+      return <Presentation size={32} />;
+    case 'common':
+      return <Armchair size={32} />;
     case 'door':
     case 'entrance':
     default:
@@ -120,7 +123,13 @@ export const NavScreen: React.FC<NavScreenProps> = ({
                 >
                   {isHere ? 'Here' : isSelected ? 'Selected' : 'Go'}
                 </span>
-                <div className="dest-icon-box">{getRoomIcon(room.kind)}</div>
+                <div className="dest-icon-box">
+                  {room.imageUrl ? (
+                    <img src={room.imageUrl} alt={room.name} />
+                  ) : (
+                    getRoomIcon(room.kind)
+                  )}
+                </div>
                 <div className="dest-tile-name">{room.name}</div>
               </button>
             );
@@ -129,7 +138,7 @@ export const NavScreen: React.FC<NavScreenProps> = ({
       </section>
 
       {/* Preserved whitespace above STOP */}
-      <div style={{ height: 74, flexShrink: 0 }} aria-hidden="true" />
+      <div style={{ height: 44, flexShrink: 0 }} aria-hidden="true" />
 
       {/* Full-Width STOP Button */}
       <button type="button" className="stop-btn" onClick={onStop}>

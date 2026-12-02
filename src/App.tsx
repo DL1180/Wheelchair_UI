@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BatteryCharging, Home, MapPin, Settings } from 'lucide-react';
 import {
+  BatteryTelemetry,
   DEFAULT_FLOOR,
   DEFAULT_USER_PROFILE,
   FLOORS,
+  INITIAL_BATTERY_TELEMETRY,
   NavState,
   PageId,
   Room,
+  SIMULATED_BATTERY_TELEMETRY,
   UserProfile,
 } from './data/floors';
 import { HomeScreen } from './components/HomeScreen';
@@ -41,6 +44,7 @@ function loadProfile(): UserProfile {
 export const App: React.FC = () => {
   const [activePage, setActivePage] = useState<PageId>('HOME');
   const [profile, setProfile] = useState<UserProfile>(loadProfile);
+  const [battery, setBattery] = useState<BatteryTelemetry>(INITIAL_BATTERY_TELEMETRY);
 
   const [currentFloor, setCurrentFloor] = useState<string>(DEFAULT_FLOOR);
   const [spot, setSpot] = useState<string | null>(null);
@@ -73,6 +77,12 @@ export const App: React.FC = () => {
       }
     };
   }, [clearTripTimers]);
+
+  const handleToggleBatterySimulation = () => {
+    setBattery((prev) =>
+      prev.simulated ? INITIAL_BATTERY_TELEMETRY : SIMULATED_BATTERY_TELEMETRY
+    );
+  };
 
   const handleUpdateProfile = (next: UserProfile) => {
     setProfile(next);
@@ -181,6 +191,7 @@ export const App: React.FC = () => {
               navState={navState}
               selectedDest={selectedDest}
               profile={profile}
+              battery={battery}
               onNavigateTab={setActivePage}
             />
           )}
@@ -198,7 +209,12 @@ export const App: React.FC = () => {
             />
           )}
 
-          {activePage === 'BATTERY' && <BatteryScreen />}
+          {activePage === 'BATTERY' && (
+            <BatteryScreen
+              battery={battery}
+              onToggleSimulation={handleToggleBatterySimulation}
+            />
+          )}
 
           {activePage === 'SETTINGS' && (
             <SettingsScreen
